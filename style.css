@@ -187,3 +187,74 @@ body.selecting #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
 .empty-home p{margin:10px 0 0;font-weight:600}
 .big-dot{width:56px;height:56px;border-radius:18px;background:var(--acc);color:#fff;display:inline-grid;place-items:center}
 .big-dot svg{width:30px;height:30px}
+
+/* ---------- Barre d'onglets (bas d'écran) ---------- */
+body{padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;justify-content:center;gap:8px;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
+  border-top:.5px solid var(--line);
+  padding:2px max(16px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px,env(safe-area-inset-left))}
+.tab{flex:1;max-width:160px;height:52px;display:grid;place-items:center;color:var(--mute);position:relative;transition:transform .12s}
+.tab:active{transform:scale(.9)}
+.tab svg{width:29px;height:29px}
+.tab.on{color:var(--acc)}
+.tab.on svg{stroke-width:2.5}
+.badge{position:absolute;top:5px;left:calc(50% + 7px);min-width:19px;height:19px;padding:0 5px;border-radius:10px;
+  background:var(--acc);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center;font-variant-numeric:tabular-nums;
+  box-shadow:0 0 0 2px var(--bg)}
+.badge.late{background:var(--danger)}
+#toast{bottom:calc(66px + env(safe-area-inset-bottom))}
+body.selecting #tabs{display:none}
+#today{font-weight:600;margin-left:-4px}
+
+/* ---------- Saisie rapide : bouton date + mise en page sur 2 lignes ---------- */
+#add{flex-wrap:wrap}
+.dueb{width:44px;height:44px;border-radius:12px;background:var(--card);color:var(--acc);flex:none;display:grid;place-items:center;
+  font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.dueb svg{width:22px;height:22px}
+.dueb.set{background:var(--acc);color:#fff}
+#add.multi input{flex:1 1 calc(100% - 52px)}
+#add.multi .primary{order:1}
+#add.multi select,#add.multi .pb.add,#add.multi .dueb{order:2}
+#add.multi select{flex:1;max-width:none}
+
+/* ---------- Échéance d'une tâche ---------- */
+.meta{display:flex;flex-wrap:wrap;gap:2px 10px}
+.due{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:var(--acc)}
+.due svg{width:14px;height:14px}
+.due.late{color:var(--danger)}
+.is-done .due{opacity:.6}
+.hr{color:var(--acc);font-weight:700;margin-right:8px;font-variant-numeric:tabular-nums}
+.is-done .hr{opacity:.6}
+.seg{display:flex;gap:8px;margin-bottom:10px}
+.seg button{flex:1;min-height:44px;border-radius:12px;background:var(--card);font-weight:600;font-size:15px;color:var(--acc)}
+.seg button.on{background:var(--acc);color:#fff}
+.dt{display:flex;gap:10px}
+.dt label{flex:1}
+.dt label.off{opacity:.55}
+.dt .label{margin-top:0}
+input[type=date].field,input[type=time].field{-webkit-appearance:none;appearance:none;min-height:48px;text-align:left}
+input.field::-webkit-date-and-time-value{text-align:left}
+#noTime{display:block;margin:-6px 0 8px}
+
+/* ---------- Page Planning ---------- */
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 36px)/7);gap:6px;overflow-x:auto;
+  scroll-snap-type:x mandatory;scrollbar-width:none;padding:2px 0 6px;margin-bottom:4px}
+.strip::-webkit-scrollbar{display:none}
+.day{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 7px;border-radius:14px;background:var(--card);transition:transform .12s}
+.day:active{transform:scale(.94)}
+.day.mon{scroll-snap-align:start}
+.day .wd{font-size:13px;font-weight:600}
+.day .dn{font-size:20px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
+.day .dd{width:7px;height:7px;border-radius:50%;background:var(--p,transparent)}
+.day.today .dn,.day.today .wd{color:var(--acc)}
+.day.past{opacity:.5}
+.day.on{background:var(--acc);color:#fff;opacity:1}
+.day.on .dn,.day.on .wd{color:#fff}
+.day.on .dd{box-shadow:0 0 0 2px #fff}
+.sec{display:flex;align-items:center;gap:8px}
+.sec.late{color:var(--danger)}
+.list.late{border:1.5px solid color-mix(in srgb,var(--danger) 45%,transparent)}
+.dh{display:block;font-size:17px;font-weight:700;margin:14px 0 6px 4px;color:var(--ink);min-height:32px;text-align:left}
+.empty-day{background:var(--card);border-radius:12px;padding:16px;text-align:center;font-weight:600;margin-bottom:14px}
+#toggleUndated{display:block;margin-top:14px}

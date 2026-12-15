@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Tâches">
 <title>Tâches</title>
-<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, supprime un ou plusieurs dossiers d’un coup, et donne une priorité de 1 (Urgent) à 5 (Un jour) à chaque tâche, trie et filtre par priorité, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
+<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, supprime un ou plusieurs dossiers d’un coup, et donne une priorité de 1 (Urgent) à 5 (Un jour) à chaque tâche, trie et filtre par priorité, donne une date et une heure d’échéance facultatives, retrouve ses tâches datées dans une page Planning (bandeau de la semaine, en retard, à venir, sans date) accessible par une barre d’onglets en bas, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -21,6 +21,7 @@
 <div class="top">
   <header>
     <button id="back" class="link" hidden>&#8249; Dossiers</button>
+    <button id="today" class="link" hidden>Aujourd’hui</button>
     <span class="grow"></span>
     <button id="select" class="link" hidden>Sélectionner</button>
     <button id="menu" class="link round" aria-label="Options">&#8226;&#8226;&#8226;</button>
@@ -31,11 +32,15 @@
     <input id="addInput" placeholder="Ajouter une tâche…" autocomplete="off" enterkeyhint="done" maxlength="500">
     <select id="addFolder" aria-label="Dossier" hidden></select>
     <button type="button" id="addPrio" class="pb add"></button>
+    <button type="button" id="addDue" class="dueb"></button>
     <button class="primary" aria-label="Ajouter">+</button>
   </form>
 </div>
 
 <main id="view"></main>
+
+<!-- Barre d'onglets du bas (pages de l'app) -->
+<nav id="tabs" role="tablist" aria-label="Pages"></nav>
 
 <!-- Feuille modale (dossier, tâche, menus, confirmations) -->
 <div id="sheet" hidden><div id="panel" role="dialog" aria-modal="true"></div></div>
