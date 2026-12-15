@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tâches">
+<title>Tâches</title>
+<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Barre du haut (fixe au défilement) : navigation, titre, saisie rapide -->
+<div class="top">
+  <header>
+    <button id="back" class="link" hidden>&#8249; Dossiers</button>
+    <span class="grow"></span>
+    <button id="menu" class="link round" aria-label="Options">&#8226;&#8226;&#8226;</button>
+  </header>
+  <h1 id="title">Dossiers</h1>
+  <form id="add" hidden>
+    <input id="addInput" placeholder="Ajouter une tâche…" autocomplete="off" enterkeyhint="done" maxlength="500">
+    <select id="addFolder" aria-label="Dossier" hidden></select>
+    <button class="primary" aria-label="Ajouter">+</button>
+  </form>
+</div>
+
+<main id="view"></main>
+
+<!-- Feuille modale (dossier, tâche, menus, confirmations) -->
+<div id="sheet" hidden><div id="panel" role="dialog" aria-modal="true"></div></div>
+<div id="toast" hidden></div>
+<input type="file" id="file" accept="application/json,.json" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
