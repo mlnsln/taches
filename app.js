@@ -17,6 +17,7 @@ const $ = s => document.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HEX = /^#[0-9a-f]{6}$/i;
+const MAX_DEPTH = 4; // niveaux de dossiers maximum (racine = niveau 1)
 
 /* ---------- Données ---------- */
 let db = load();
@@ -27,9 +28,9 @@ function load() {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d) return sanitize(d);
   } catch (e) { /* données absentes ou illisibles : on repart à zéro */ }
-  return { v: 1, folders: [
-    { id: uid(), name: 'Perso', color: COLORS[0] },
-    { id: uid(), name: 'Travail', color: COLORS[2] }
+  return { v: 2, folders: [
+    { id: uid(), name: 'Perso', color: COLORS[0], parentId: null },
+    { id: uid(), name: 'Travail', color: COLORS[2], parentId: null }
   ], tasks: [] };
 }
 function save() {
@@ -37,19 +38,61 @@ function save() {
   catch (e) { toast('Enregistrement impossible sur cet appareil'); }
 }
 // Nettoie des données importées ou relues (types, couleurs, liens dossier ↔ tâche)
+// v1 (sans sous-dossiers) → v2 : parentId ajouté, les anciens dossiers deviennent des dossiers racine
 function sanitize(d) {
   if (!d || !Array.isArray(d.folders) || !Array.isArray(d.tasks)) throw new Error('format');
   const folders = d.folders.filter(f => f && f.id != null && f.name)
-    .map(f => ({ id: String(f.id), name: String(f.name).slice(0, 40), color: HEX.test(f.color) ? f.color : COLORS[0] }));
+    .map(f => ({ id: String(f.id), name: String(f.name).slice(0, 40), color: HEX.test(f.color) ? f.color : COLORS[0],
+      parentId: f.parentId != null ? String(f.parentId) : null }));
   if (!folders.length) throw new Error('vide');
   const ids = new Set(folders.map(f => f.id));
+  const byId = new Map(folders.map(f => [f.id, f]));
+  // Parent inexistant ou boucle (A dans B dans A) : le dossier repasse à la racine
+  for (const f of folders) {
+    if (f.parentId !== null && !ids.has(f.parentId)) f.parentId = null;
+    const seen = new Set([f.id]);
+    for (let p = f.parentId; p !== null; p = byId.get(p).parentId) {
+      if (seen.has(p)) { f.parentId = null; break; }
+      seen.add(p);
+    }
+  }
   const tasks = d.tasks.filter(t => t && t.id != null && t.title && ids.has(String(t.folderId)))
     .map(t => ({ id: String(t.id), folderId: String(t.folderId), title: String(t.title).slice(0, 500),
       note: t.note ? String(t.note).slice(0, 2000) : '', done: !!t.done, created: +t.created || Date.now() }));
-  return { v: 1, folders, tasks };
+  return { v: 2, folders, tasks };
 }
 const folderOf = id => db.folders.find(f => f.id === id);
-const openCount = fid => db.tasks.filter(t => !t.done && (fid === 'all' || t.folderId === fid)).length;
+const childrenOf = pid => db.folders.filter(f => f.parentId === pid);
+// Chemin depuis la racine : [racine, …, f]
+function pathOf(f) {
+  const p = [];
+  for (let x = f; x; x = folderOf(x.parentId)) p.unshift(x);
+  return p;
+}
+const depthOf = f => pathOf(f).length;
+// Ids du dossier et de tous ses sous-dossiers
+function subtreeIds(f) {
+  const ids = new Set([f.id]);
+  for (const x of treeOrder(f.id)) ids.add(x.f.id);
+  return ids;
+}
+// Hauteur du sous-arbre (1 = pas de sous-dossier)
+const heightOf = f => 1 + Math.max(0, ...childrenOf(f.id).map(heightOf));
+// Tous les dossiers dans l'ordre de l'arbre, avec leur niveau (0 = racine)
+function treeOrder(pid = null, lvl = 0, out = []) {
+  for (const f of childrenOf(pid)) { out.push({ f, lvl }); treeOrder(f.id, lvl + 1, out); }
+  return out;
+}
+// Tâches à faire du dossier ET de ses sous-dossiers
+function openCount(fid) {
+  if (fid === 'all') return db.tasks.filter(t => !t.done).length;
+  const ids = subtreeIds(folderOf(fid));
+  return db.tasks.filter(t => !t.done && ids.has(t.folderId)).length;
+}
+const pathLabel = f => pathOf(f).map(x => x.name).join(' › ');
+// <option> indentées selon le niveau, pour les listes déroulantes
+const folderOptions = (cur, list = treeOrder()) => list.map(({ f, lvl }) =>
+  `<option value="${esc(f.id)}"${f.id === cur ? ' selected' : ''}>${'\u00a0\u00a0\u00a0'.repeat(lvl)}${esc(f.name)}</option>`).join('');
 
 /* ---------- Navigation (#all, #f-<id>, sinon accueil) ---------- */
 function route() {
@@ -58,15 +101,47 @@ function route() {
   if (h.startsWith('f-') && folderOf(h.slice(2))) return h.slice(2);
   return null;
 }
-let fromHome = false; // vrai si on est arrivé sur l'écran courant depuis l'accueil
-const goHome = () => { fromHome ? history.back() : (location.hash = ''); };
+let cameFrom; // écran précédent (undefined au lancement)
+const hashOf = r => r === null ? '' : r === 'all' ? 'all' : 'f-' + encodeURIComponent(r);
+// Retour : vers le dossier parent (ou l'accueil) ; history.back() si on en vient, pour ne pas empiler l'historique
+function goBack() {
+  const f = folderOf(ui.folder);
+  const target = f && f.parentId ? f.parentId : null;
+  if (cameFrom === target) history.back(); else location.hash = hashOf(target);
+}
 
 function render() {
   ui.folder = route();
   const home = ui.folder === null;
   $('#back').hidden = home;
   $('#add').hidden = home;
+  if (!home) {
+    const f = folderOf(ui.folder);
+    const parent = f && folderOf(f.parentId);
+    $('#back').textContent = '‹ ' + (parent ? parent.name : 'Dossiers');
+  }
   home ? renderHome() : renderList();
+}
+
+// Ligne d'un dossier (accueil et sous-dossiers)
+const folderRow = f => {
+  const n = childrenOf(f.id).length;
+  return `
+      <li class="row" data-id="${esc(f.id)}">
+        <a class="link" href="#f-${encodeURIComponent(f.id)}">
+          <span class="dot" style="background:${f.color}">${ICON.folder}</span>
+          <span class="name">${esc(f.name)}${n ? `<small class="sub">${n} sous-dossier${n > 1 ? 's' : ''}</small>` : ''}</span><span class="count">${openCount(f.id)}</span>
+        </a>
+        <span class="handle" aria-label="Déplacer">${ICON.grip}</span>
+      </li>`;
+};
+// Réordonne des dossiers frères : ils reprennent leurs places dans le tableau global
+function reorderIn(arr, ids) {
+  const set = new Set(ids), slots = [];
+  arr.forEach((x, i) => { if (set.has(x.id)) slots.push(i); });
+  const byId = new Map(arr.map(x => [x.id, x]));
+  ids.forEach((id, k) => { arr[slots[k]] = byId.get(id); });
+  save();
 }
 
 /* ---------- Écran d'accueil : liste des dossiers ---------- */
@@ -80,19 +155,12 @@ function renderHome() {
       <span class="name">Toutes les tâches</span><span class="count">${openCount('all')}</span>
     </a>
     <h2>Mes dossiers</h2>
-    <ul class="list" id="folders">${db.folders.map(f => `
-      <li class="row" data-id="${esc(f.id)}">
-        <a class="link" href="#f-${encodeURIComponent(f.id)}">
-          <span class="dot" style="background:${f.color}">${ICON.folder}</span>
-          <span class="name">${esc(f.name)}</span><span class="count">${openCount(f.id)}</span>
-        </a>
-        <span class="handle" aria-label="Déplacer">${ICON.grip}</span>
-      </li>`).join('')}
+    <ul class="list" id="folders">${childrenOf(null).map(folderRow).join('')}
     </ul>
     <button class="ghost" id="newFolder">+ Nouveau dossier</button>
     <p class="hint">Tes tâches sont enregistrées sur cet appareil uniquement. Pense à exporter une sauvegarde de temps en temps (menu •••).</p>`;
-  $('#newFolder').onclick = () => folderSheet();
-  sortable($('#folders'), ids => { db.folders = ids.map(folderOf); save(); });
+  $('#newFolder').onclick = () => folderSheet(null, null);
+  sortable($('#folders'), ids => reorderIn(db.folders, ids));
 }
 
 /* ---------- Écran d'un dossier (ou « Toutes ») ---------- */
@@ -102,19 +170,24 @@ function renderList() {
   const title = $('#title');
   title.textContent = all ? 'Toutes les tâches' : f.name;
   title.style.color = all ? '' : f.color;
+  const subs = all ? [] : childrenOf(f.id);
+  const canSub = !all && depthOf(f) < MAX_DEPTH;
 
   // Sélecteur de dossier pour l'ajout, uniquement dans « Toutes »
   const sel = $('#addFolder');
   sel.hidden = !all;
   if (all) {
-    const cur = folderOf(ui.lastFolder) ? ui.lastFolder : db.folders[0].id;
-    sel.innerHTML = db.folders.map(x => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+    const cur = folderOf(ui.lastFolder) ? ui.lastFolder : treeOrder()[0].f.id;
+    sel.innerHTML = folderOptions(cur);
   }
 
   const mine = db.tasks.filter(t => all || t.folderId === f.id);
   const todo = mine.filter(t => !t.done), done = mine.filter(t => t.done);
   $('#view').innerHTML = `
-    ${todo.length ? '' : `<p class="empty">${done.length ? 'Tout est fait.' : 'Aucune tâche pour l’instant.'}</p>`}
+    ${all ? '' : `${subs.length ? `<h2>Sous-dossiers</h2><ul class="list" id="subs">${subs.map(folderRow).join('')}</ul>` : ''}
+      ${canSub ? '<button class="ghost small" id="newSub">+ Nouveau sous-dossier</button>' : ''}
+      ${subs.length || canSub ? '<h2>Tâches</h2>' : ''}`}
+    ${todo.length ? '' : `<p class="empty${subs.length ? ' compact' : ''}">${done.length ? 'Tout est fait.' : 'Aucune tâche pour l’instant.'}</p>`}
     <ul class="list" id="todo">${todo.map(taskRow).join('')}</ul>
     ${done.length ? `
       <div class="bar">
@@ -124,6 +197,9 @@ function renderList() {
       ${ui.showDone ? `<ul class="list">${done.map(taskRow).join('')}</ul>` : ''}` : ''}`;
 
   sortable($('#todo'), reorderTasks);
+  sortable($('#subs'), ids => reorderIn(db.folders, ids));
+  const ns = $('#newSub');
+  if (ns) ns.onclick = () => folderSheet(null, f.id);
   const tg = $('#toggleDone');
   if (tg) tg.onclick = () => { ui.showDone = !ui.showDone; render(); };
   const cd = $('#clearDone');
@@ -137,7 +213,7 @@ function taskRow(t) {
     <div class="txt">
       <span class="t">${esc(t.title)}</span>
       ${t.note ? `<span class="n">${esc(t.note)}</span>` : ''}
-      ${ui.folder === 'all' ? `<span class="tag" style="color:${f.color}">${esc(f.name)}</span>` : ''}
+      ${ui.folder === 'all' ? `<span class="tag" style="color:${f.color}">${esc(pathLabel(f))}</span>` : ''}
     </div>
     ${t.done ? '' : `<span class="handle" aria-label="Déplacer">${ICON.grip}</span>`}
   </li>`;
@@ -175,13 +251,7 @@ $('#add').addEventListener('submit', e => {
 $('#addFolder').addEventListener('change', e => { ui.lastFolder = e.target.value; });
 
 // Réordonne : les tâches visibles reprennent leurs places dans le tableau global, dans le nouvel ordre
-function reorderTasks(ids) {
-  const set = new Set(ids), slots = [];
-  db.tasks.forEach((t, i) => { if (set.has(t.id)) slots.push(i); });
-  const byId = new Map(db.tasks.map(t => [t.id, t]));
-  ids.forEach((id, k) => { db.tasks[slots[k]] = byId.get(id); });
-  save();
-}
+const reorderTasks = ids => reorderIn(db.tasks, ids);
 
 function deleteTask(t) {
   const i = db.tasks.indexOf(t);
@@ -271,9 +341,11 @@ function confirmSheet(title, text, label, fn) {
     p => { p.querySelector('#ok').onclick = () => { closeSheet(); fn(); }; });
 }
 
-function folderSheet(f) {
-  let color = f ? f.color : COLORS[db.folders.length % COLORS.length];
-  openSheet(`<h3>${f ? 'Modifier le dossier' : 'Nouveau dossier'}</h3>
+// f : dossier à modifier, ou null pour en créer un dans parentId (null = racine)
+function folderSheet(f, parentId = null) {
+  const parent = folderOf(parentId);
+  let color = f ? f.color : parent ? parent.color : COLORS[db.folders.length % COLORS.length];
+  openSheet(`<h3>${f ? 'Modifier le dossier' : parent ? `Nouveau sous-dossier dans « ${esc(parent.name)} »` : 'Nouveau dossier'}</h3>
     <form id="ff">
       <input class="field" id="fn" maxlength="40" placeholder="Nom du dossier" value="${f ? esc(f.name) : ''}" autocomplete="off" enterkeyhint="done">
       <span class="label">Couleur</span>
@@ -293,7 +365,7 @@ function folderSheet(f) {
       const name = inp.value.trim();
       if (!name) { inp.focus(); return; }
       if (f) { f.name = name; f.color = color; }
-      else db.folders.push({ id: uid(), name, color });
+      else db.folders.push({ id: uid(), name, color, parentId: parent ? parent.id : null });
       save(); closeSheet(); render();
     };
   });
@@ -305,7 +377,7 @@ function taskSheet(t) {
       <input class="field" id="tt" maxlength="500" value="${esc(t.title)}" autocomplete="off">
       <textarea class="field" id="tn" maxlength="2000" placeholder="Note (facultatif)">${esc(t.note)}</textarea>
       <span class="label">Dossier</span>
-      <select class="field" id="tfo">${db.folders.map(f => `<option value="${esc(f.id)}"${f.id === t.folderId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+      <select class="field" id="tfo">${folderOptions(t.folderId)}</select>
       <div class="btns"><button type="button" class="ghost danger" id="del">Supprimer</button><button class="primary">Enregistrer</button></div>
     </form>`, p => {
     p.querySelector('#del').onclick = () => { closeSheet(); deleteTask(t); };
@@ -327,28 +399,74 @@ $('#menu').onclick = () => {
     { label: 'Exporter une sauvegarde', fn: exportData },
     { label: 'Importer une sauvegarde', fn: () => $('#file').click() }
   ];
-  if (ui.folder === null) return actionSheet('', [{ label: 'Nouveau dossier', fn: () => folderSheet() }, ...backup]);
+  if (ui.folder === null) return actionSheet('', [{ label: 'Nouveau dossier', fn: () => folderSheet(null, null) }, ...backup]);
   if (ui.folder === 'all') return actionSheet('', [{ label: 'Effacer les tâches terminées', fn: clearDone }, ...backup]);
   const f = folderOf(ui.folder);
-  actionSheet(f.name, [
+  actionSheet(pathLabel(f), [
     { label: 'Renommer / couleur', fn: () => folderSheet(f) },
+    ...(depthOf(f) < MAX_DEPTH ? [{ label: 'Nouveau sous-dossier', fn: () => folderSheet(null, f.id) }] : []),
+    { label: 'Déplacer le dossier…', fn: () => moveFolderSheet(f) },
     { label: 'Effacer les tâches terminées', fn: clearDone },
     { label: 'Supprimer le dossier', danger: true, fn: () => deleteFolder(f) }
   ]);
 };
-$('#back').onclick = goHome;
+$('#back').onclick = goBack;
+
+// Destinations possibles : racine + dossiers qui ne sont ni f ni l'un de ses sous-dossiers (anti-boucle)
+// et où la profondeur totale reste ≤ MAX_DEPTH
+function moveTargets(f) {
+  const banned = subtreeIds(f), h = heightOf(f);
+  return treeOrder().filter(({ f: x, lvl }) => !banned.has(x.id) && lvl + 1 + h <= MAX_DEPTH);
+}
+function moveFolder(f, parentId) {
+  if (parentId !== null && (subtreeIds(f).has(parentId) || !folderOf(parentId))) return false;
+  if (parentId !== null && depthOf(folderOf(parentId)) + heightOf(f) > MAX_DEPTH) return false;
+  f.parentId = parentId;
+  // Placé en dernier parmi ses nouveaux frères
+  db.folders.splice(db.folders.indexOf(f), 1);
+  db.folders.push(f);
+  save();
+  return true;
+}
+function moveFolderSheet(f) {
+  const targets = moveTargets(f);
+  const actions = [];
+  if (f.parentId !== null) actions.push({ label: '⌂ Dossiers (racine)', fn: () => doMove(null) });
+  for (const { f: x, lvl } of targets) {
+    if (x.id === f.parentId) continue;
+    actions.push({ label: '\u00a0\u00a0\u00a0'.repeat(lvl) + x.name, fn: () => doMove(x.id) });
+  }
+  function doMove(pid) {
+    const old = { parentId: f.parentId, folders: db.folders.slice() };
+    if (!moveFolder(f, pid)) return toast('Déplacement impossible');
+    render();
+    toast(`« ${f.name} » déplacé dans ${pid ? `« ${folderOf(pid).name} »` : 'Dossiers'}`,
+      () => { f.parentId = old.parentId; db.folders = old.folders; save(); render(); });
+  }
+  if (!actions.length) return toast('Aucune destination possible (profondeur max ' + MAX_DEPTH + ' niveaux)');
+  actionSheet(`Déplacer « ${f.name} » dans…`, actions);
+}
 
 function deleteFolder(f) {
-  if (db.folders.length === 1) return toast('Garde au moins un dossier');
-  const n = db.tasks.filter(t => t.folderId === f.id).length;
+  const ids = subtreeIds(f);
+  if (ids.size === db.folders.length) return toast('Garde au moins un dossier');
+  const n = db.tasks.filter(t => ids.has(t.folderId)).length, s = ids.size - 1;
+  const parts = [];
+  if (s) parts.push(`${s} sous-dossier${s > 1 ? 's' : ''}`);
+  if (n) parts.push(`${n} tâche${n > 1 ? 's' : ''}`);
   confirmSheet(`Supprimer « ${f.name} » ?`,
-    n ? `Ses ${n} tâche${n > 1 ? 's' : ''} seront aussi supprimée${n > 1 ? 's' : ''}.` : 'Le dossier est vide.',
+    parts.length ? `Ses ${parts.join(' et ')} seront aussi supprimés.` : 'Le dossier est vide.',
     'Supprimer', () => {
-      db.folders = db.folders.filter(x => x !== f);
-      db.tasks = db.tasks.filter(t => t.folderId !== f.id);
+      const before = { folders: db.folders.slice(), tasks: db.tasks.slice() };
+      db.folders = db.folders.filter(x => !ids.has(x.id));
+      db.tasks = db.tasks.filter(t => !ids.has(t.folderId));
       save();
-      location.hash = '';
+      location.hash = hashOf(f.parentId);
       render();
+      toast(`Dossier « ${f.name} » supprimé`, () => {
+        db.folders = before.folders; db.tasks = before.tasks; save();
+        location.hash = hashOf(f.id); render();
+      });
     });
 }
 
@@ -392,7 +510,7 @@ function toast(msg, undo) {
 }
 
 /* ---------- Démarrage ---------- */
-addEventListener('hashchange', () => { fromHome = ui.folder === null; ui.showDone = false; render(); });
+addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; render(); });
 render();
 save();
 // Demande au navigateur de ne pas purger le stockage

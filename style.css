@@ -104,3 +104,8 @@ select.field{-webkit-appearance:none;appearance:none}
 #toast button{color:#4da3ff;font-weight:600;min-height:32px}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- Sous-dossiers ---------- */
+.name .sub{display:block;font-size:13px;color:var(--mute);line-height:1.2}
+.empty.compact{margin:16px 0}
+#newSub{display:block;margin:-6px 0 0}
