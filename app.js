@@ -10,6 +10,7 @@ const ICON = {
   folder:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>',
   all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   grip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 12h16M4 16h16"/></svg>'
 };
 
@@ -22,11 +23,11 @@ const MAX_DEPTH = 4; // niveaux de dossiers maximum (racine = niveau 1)
 // Priorités : 1 = la plus importante. Critère unique = QUAND ça doit être fait, pour ne jamais hésiter.
 // Couleurs foncées : texte blanc lisible (contraste ≥ 4,5:1) en mode clair comme sombre.
 const PRIOS = {
-  1: { label: 'Urgent',    sub: 'Aujourd’hui. Si ce n’est pas fait, ça bloque ou ça coûte.', c: '#d70015' },
-  2: { label: 'Important', sub: 'Cette semaine. Une échéance proche ou quelqu’un attend.',   c: '#c93400' },
-  3: { label: 'Normal',    sub: 'Ce mois-ci. À faire pour de vrai, sans urgence.',             c: '#0060df' },
-  4: { label: 'Plus tard', sub: 'Pas de date. Utile, mais peut attendre sans conséquence.',     c: '#3f7468' },
-  5: { label: 'Un jour',   sub: 'Idée ou envie. Aucun engagement.',                             c: '#6e6e73' }
+  1: { label: 'Urgent',    sub: 'Aujourd’hui', c: '#d70015' },
+  2: { label: 'Important', sub: 'Cette semaine',   c: '#c93400' },
+  3: { label: 'Normal',    sub: 'Ce mois-ci',             c: '#0060df' },
+  4: { label: 'Plus tard', sub: 'Sans date',     c: '#3f7468' },
+  5: { label: 'Un jour',   sub: 'Idée',                             c: '#6e6e73' }
 };
 const LEVELS = [1, 2, 3, 4, 5];
 const DEF_PRIO = 3;
@@ -137,6 +138,8 @@ function render() {
   $('#selbar').hidden = !ui.selecting;
   document.body.classList.toggle('selecting', ui.selecting);
   $('#add').hidden = home;
+  $('#kicker').hidden = !home || ui.selecting;
+  if (home) { const d = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); $('#kicker').textContent = d[0].toUpperCase() + d.slice(1); }
   if (!home) {
     const f = folderOf(ui.folder);
     const parent = f && folderOf(f.parentId);
@@ -147,14 +150,14 @@ function render() {
 
 // Ligne d'un dossier (accueil et sous-dossiers) : balayer vers la gauche révèle « Supprimer »
 const folderRow = f => {
-  const n = childrenOf(f.id).length;
+  const n = openCount(f.id);
   return `
       <li class="frow" data-id="${esc(f.id)}">
         <button class="swipe-del" tabindex="-1">${ICON.trash}<span>Supprimer</span></button>
         <div class="row slide">
           <a class="link" href="#f-${encodeURIComponent(f.id)}" draggable="false">
             <span class="dot" style="background:${f.color}">${ICON.folder}</span>
-            <span class="name">${esc(f.name)}${n ? `<small class="sub">${n} sous-dossier${n > 1 ? 's' : ''}</small>` : ''}</span><span class="count">${openCount(f.id)}</span>
+            <span class="name">${esc(f.name)}</span><span class="pill${n ? '' : ' zero'}" style="--c:${f.color}">${n}</span><span class="chev">›</span>
           </a>
           <span class="handle" aria-label="Déplacer">${ICON.grip}</span>
         </div>
@@ -174,20 +177,51 @@ function renderHome() {
   const title = $('#title');
   title.style.color = '';
   if (ui.selecting) return renderSelect();
-  title.textContent = 'Dossiers';
+  const now = new Date(), h = now.getHours();
+  title.textContent = h >= 18 || h < 5 ? 'Bonsoir' : 'Bonjour';
+  const open = db.tasks.filter(t => !t.done);
+  const nP = l => open.filter(t => t.priority === l).length;
+  const done = db.tasks.length - open.length;
+  const pct = db.tasks.length ? Math.round(done / db.tasks.length * 100) : 0;
+  const roots = childrenOf(null);
+  // Phrase de résumé (texte principal, pas de petite écriture)
+  const u = nP(1);
+  const lead = !db.tasks.length ? 'Rien de prévu. Ajoute ta première tâche.'
+    : !open.length ? 'Tout est fait, bravo.'
+    : `${open.length} tâche${open.length > 1 ? 's' : ''} à faire${u ? `, dont ${u} urgente${u > 1 ? 's' : ''}` : ''}.`;
+  const tile = (key, label, n, color, icon) => `
+    <a class="tile" href="#all" data-go="${key}" style="--c:${color}">
+      <span class="tdot">${icon}</span><span class="tn">${n}</span><span class="tl">${label}</span>
+    </a>`;
   $('#view').innerHTML = `
-    <a class="row card" href="#all">
-      <span class="dot" style="background:#636366">${ICON.all}</span>
-      <span class="name">Toutes les tâches</span><span class="count">${openCount('all')}</span>
-    </a>
+    <p class="lead">${lead}</p>
+    ${db.tasks.length ? `<div class="progress" role="img" aria-label="${pct} % des tâches terminées"><span style="width:${pct}%"></span></div>` : ''}
+    <div class="tiles">
+      ${tile('all', 'À faire', open.length, '#0a84ff', ICON.all)}
+      ${tile('p1', 'Urgent', u, PRIOS[1].c, '<b>1</b>')}
+      ${tile('p2', 'Important', nP(2), PRIOS[2].c, '<b>2</b>')}
+      ${tile('done', 'Terminées', done, '#34c759', ICON.check)}
+    </div>
     <h2>Mes dossiers</h2>
-    <ul class="list" id="folders">${childrenOf(null).map(folderRow).join('')}
-    </ul>
-    <button class="ghost" id="newFolder">+ Nouveau dossier</button>
-    <p class="hint">Pour supprimer : balaye un dossier vers la gauche, ou touche « Sélectionner » pour en supprimer plusieurs d’un coup.</p>
-    <p class="hint">Tes tâches sont enregistrées sur cet appareil uniquement. Pense à exporter une sauvegarde de temps en temps (menu •••).</p>`;
+    ${roots.length ? `<ul class="list" id="folders">${roots.map(folderRow).join('')}</ul>`
+      : `<div class="empty-home"><span class="big-dot">${ICON.folder}</span><p>Crée un dossier pour ranger tes tâches.</p></div>`}
+    <button class="cta" id="newFolder">＋ Nouveau dossier</button>`;
   $('#newFolder').onclick = () => folderSheet(null, null);
   sortable($('#folders'), ids => reorderIn(db.folders, ids));
+}
+// Tuiles de l'accueil : ouvrent « Toutes les tâches » avec le bon filtre
+let nextView = null;
+$('#view').addEventListener('click', e => {
+  const a = e.target.closest('.tile');
+  if (!a) return;
+  nextView = a.dataset.go;
+  if (location.hash === '#all') { e.preventDefault(); applyNextView(); render(); }
+});
+function applyNextView() {
+  if (nextView === 'p1') ui.filter.add(1);
+  else if (nextView === 'p2') ui.filter.add(2);
+  else if (nextView === 'done') ui.showDone = true;
+  nextView = null;
 }
 
 /* ---------- Mode Sélection : supprimer plusieurs dossiers ---------- */
@@ -210,14 +244,13 @@ function renderSelect() {
   const n = selectionIds().size;
   $('#title').textContent = n ? `${n} sélectionné${n > 1 ? 's' : ''}` : 'Sélectionner';
   $('#view').innerHTML = `
-    <p class="hint top-hint">Coche les dossiers à supprimer. Un dossier coché emporte ses sous-dossiers et ses tâches.</p>
     <ul class="list" id="pick">${treeOrder().map(({ f, lvl }) => {
       const inh = inheritedSel(f), on = inh || ui.sel.has(f.id);
       const t = db.tasks.filter(x => x.folderId === f.id).length;
       return `<li class="row pick${on ? ' on' : ''}${inh ? ' inh' : ''}" data-id="${esc(f.id)}" style="padding-left:${14 + lvl * 22}px" role="checkbox" aria-checked="${on}">
         <span class="tick"></span>
         <span class="dot" style="background:${f.color}">${ICON.folder}</span>
-        <span class="name">${esc(f.name)}<small class="sub">${t} tâche${t > 1 ? 's' : ''}</small></span>
+        <span class="name">${esc(f.name)}</span><span class="pill${t ? '' : ' zero'}" style="--c:${f.color}">${t}</span>
       </li>`;
     }).join('')}</ul>`;
   const all = db.folders.length && childrenOf(null).every(f => ui.sel.has(f.id));
@@ -341,7 +374,7 @@ function renderList() {
       <div class="chips" role="group" aria-label="Filtrer par priorité">${LEVELS.map(l => `<button class="chip${fil.has(l) ? ' on' : ''}" data-l="${l}" style="--p:${PRIOS[l].c}" aria-pressed="${fil.has(l)}" aria-label="${PRIOS[l].label} (${cnt(l)})"><b>${l}</b>${cnt(l)}</button>`).join('')}</div>
       <button class="ghost small" id="sortMode">${byPrio ? '⇅ Tri : priorité' : '⇅ Tri : manuel'}</button>
     </div>
-    ${fil.size ? `<p class="hint ftxt">Filtre : ${[...fil].sort().map(l => PRIOS[l].label).join(', ')} · <button class="ghost small" id="clearFil">Tout afficher</button></p>` : ''}` : '';
+    ${fil.size ? '<button class="ghost small ftxt" id="clearFil">✕ Retirer le filtre</button>' : ''}` : '';
   $('#view').innerHTML = `
     ${all ? '' : `${subs.length ? `<h2>Sous-dossiers</h2><ul class="list" id="subs">${subs.map(folderRow).join('')}</ul>` : ''}
       ${canSub ? '<button class="ghost small" id="newSub">+ Nouveau sous-dossier</button>' : ''}
@@ -442,7 +475,7 @@ $('#addPrio').onclick = () => openSheet(`<h3>Priorité de la tâche</h3>${prioPi
 const prioPicker = cur => `<div class="popts" role="radiogroup" aria-label="Priorité">${LEVELS.map(l => `
   <button type="button" class="popt${l === cur ? ' on' : ''}" data-l="${l}" role="radio" aria-checked="${l === cur}" style="--p:${PRIOS[l].c}">
     <span class="pb big" style="background:${PRIOS[l].c}">${l}</span>
-    <span class="ptxt"><b>${PRIOS[l].label}</b><small>${PRIOS[l].sub}</small></span>
+    <span class="ptxt"><b>${PRIOS[l].label}</b> · ${PRIOS[l].sub.toLowerCase()}</span>
   </button>`).join('')}</div>`;
 
 // Réordonne : les tâches visibles reprennent leurs places dans le tableau global, dans le nouvel ordre
@@ -732,7 +765,7 @@ function toast(msg, undo) {
 }
 
 /* ---------- Démarrage ---------- */
-addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; ui.filter.clear(); ui.addPrio = DEF_PRIO; paintAddPrio(); render(); });
+addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; ui.filter.clear(); ui.addPrio = DEF_PRIO; if (nextView && route() === 'all') applyNextView(); nextView = null; paintAddPrio(); render(); });
 paintAddPrio();
 render();
 save();
