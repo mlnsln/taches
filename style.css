@@ -236,6 +236,8 @@ body.selecting #tabs{display:none}
 input[type=date].field,input[type=time].field{-webkit-appearance:none;appearance:none;min-height:48px;text-align:left}
 input.field::-webkit-date-and-time-value{text-align:left}
 #noTime{display:block;margin:-6px 0 8px}
+.dlab{display:block}
+.err{margin:-4px 0 10px;color:var(--danger)!important;font-weight:600;font-size:15px}
 
 /* ---------- Page Planning ---------- */
 .strip{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 36px)/7);gap:6px;overflow-x:auto;
@@ -255,6 +257,43 @@ input.field::-webkit-date-and-time-value{text-align:left}
 .sec{display:flex;align-items:center;gap:8px}
 .sec.late{color:var(--danger)}
 .list.late{border:1.5px solid color-mix(in srgb,var(--danger) 45%,transparent)}
-.dh{display:block;font-size:17px;font-weight:700;margin:14px 0 6px 4px;color:var(--ink);min-height:32px;text-align:left}
 .empty-day{background:var(--card);border-radius:12px;padding:16px;text-align:center;font-weight:600;margin-bottom:14px}
 #toggleUndated{display:block;margin-top:14px}
+
+/* ---------- Planning : titre du jour cliquable ---------- */
+.dlink{width:100%;text-align:left;font-size:20px;font-weight:700;margin:22px 0 8px;min-height:32px;color:var(--ink)}
+.dlink .chev{margin-left:auto;color:var(--mute)}
+
+/* ---------- Vue Jour (heure par heure) ---------- */
+.wk{display:grid;grid-template-columns:22px repeat(7,1fr) 22px;gap:4px;margin-bottom:8px;align-items:stretch}
+.wk .day{padding:7px 0 6px}
+.wk .day .dn{font-size:18px}
+.arr{font-size:30px;line-height:1;color:var(--acc);font-weight:500;display:grid;place-items:center}
+.calbox{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--card);border-radius:12px;margin:10px 0 0}
+.cal{position:relative;margin:8px 0}
+.hl{position:absolute;left:0;right:0;height:0;border-top:.5px solid var(--line)}
+.hl:first-child{border-top:0}
+.hl span{position:absolute;left:0;width:44px;top:-9px;text-align:right;font-size:12px;font-weight:600;color:var(--mute);font-variant-numeric:tabular-nums;
+  background:var(--card);padding-right:6px}
+.hl:first-child span{top:2px}
+.evs{position:absolute;top:0;bottom:0;left:50px;right:6px}
+.ev{position:absolute;display:flex;align-items:flex-start;gap:6px;overflow:hidden;border-radius:8px;padding:4px 6px 4px 9px;margin-top:1px;
+  background:color-mix(in srgb,var(--c) 18%,var(--card));cursor:pointer}
+@media (prefers-color-scheme:dark){.ev{background:color-mix(in srgb,var(--c) 32%,var(--card))}}
+.ev.task::before{top:0;bottom:0;border-radius:0}
+.ev .check{width:22px;height:22px;margin:0;flex:none}
+.ev .check::before{left:0;top:0;width:20px;height:20px}
+.ev .txt{flex:1;display:flex;flex-direction:column;min-width:0}
+.ev .t{font-size:15px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.ev .tm{font-size:13px;font-weight:600;color:color-mix(in srgb,var(--c) 70%,var(--ink));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.ev.short{padding-top:1px;padding-bottom:1px;align-items:center}
+.ev.short .txt{flex-direction:row;gap:6px;align-items:baseline}
+.ev.short .t{-webkit-line-clamp:1!important;font-size:14px}
+.ev.short .check{width:18px;height:18px}
+.ev.short .check::before{width:16px;height:16px}
+.ev.is-done{opacity:.55}
+.now{position:absolute;left:44px;right:0;height:2px;background:var(--danger);z-index:2;pointer-events:none}
+.now::before{content:"";position:absolute;left:-5px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--danger)}
+.ev .txt{padding:0}
+.ev.is-done .check::after{left:7px;top:3px;width:4px;height:9px;border-width:0 2px 2px 0}
+.ev.short.is-done .check::after{left:6px;top:2px;width:3px;height:8px}
