@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Tâches">
 <title>Tâches</title>
-<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
+<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, supprime un ou plusieurs dossiers d’un coup, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -22,6 +22,7 @@
   <header>
     <button id="back" class="link" hidden>&#8249; Dossiers</button>
     <span class="grow"></span>
+    <button id="select" class="link" hidden>Sélectionner</button>
     <button id="menu" class="link round" aria-label="Options">&#8226;&#8226;&#8226;</button>
   </header>
   <h1 id="title">Dossiers</h1>
@@ -36,6 +37,11 @@
 
 <!-- Feuille modale (dossier, tâche, menus, confirmations) -->
 <div id="sheet" hidden><div id="panel" role="dialog" aria-modal="true"></div></div>
+<!-- Barre du mode Sélection (suppression de plusieurs dossiers) -->
+<div id="selbar" hidden>
+  <button class="ghost" id="selAll">Tout sélectionner</button>
+  <button class="primary" id="selDel" disabled>Supprimer</button>
+</div>
 <div id="toast" hidden></div>
 <input type="file" id="file" accept="application/json,.json" hidden>
 
