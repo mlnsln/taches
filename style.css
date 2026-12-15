@@ -109,3 +109,27 @@ select.field{-webkit-appearance:none;appearance:none}
 .name .sub{display:block;font-size:13px;color:var(--mute);line-height:1.2}
 .empty.compact{margin:16px 0}
 #newSub{display:block;margin:-6px 0 0}
+
+/* ---------- Suppression : balayage d'un dossier ---------- */
+.frow{position:relative;overflow:hidden;border-bottom:.5px solid var(--line);background:var(--card)}
+.frow.swiping,.frow.open{background:var(--danger)}
+.frow:last-child{border-bottom:0}
+.frow>.row{border-bottom:0;transition:transform .2s ease-out;touch-action:pan-y;z-index:1}
+.swipe-del{position:absolute;right:0;top:0;bottom:0;width:96px;color:#fff;font-weight:600;font-size:15px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.swipe-del svg{width:20px;height:20px}
+
+/* ---------- Mode Sélection ---------- */
+.pick{cursor:pointer;padding-right:14px;user-select:none;-webkit-user-select:none}
+.tick{width:24px;height:24px;border-radius:50%;border:2px solid var(--mute);flex:none;position:relative}
+.pick.on .tick{background:var(--danger);border-color:var(--danger)}
+.pick.on .tick::after{content:"";position:absolute;left:6.5px;top:2.5px;width:5px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.pick.inh{opacity:.55;cursor:default}
+.top-hint{margin:4px 0 12px}
+#selbar{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--bg);border-top:.5px solid var(--line);
+  display:flex;justify-content:space-between;align-items:center;gap:12px;max-width:680px;margin:0 auto;
+  padding:10px max(16px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+#selDel{background:var(--danger)}
+#selDel:disabled{opacity:.4;cursor:default}
+body.selecting{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+body.selecting #toast{bottom:calc(84px + env(safe-area-inset-bottom))}

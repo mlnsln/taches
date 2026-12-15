@@ -9,6 +9,7 @@ const COLORS = ['#0a84ff','#ff3b30','#ff9500','#ffcc00','#34c759','#00c7be','#5e
 const ICON = {
   folder:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>',
   all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>',
+  trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   grip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 12h16M4 16h16"/></svg>'
 };
 
@@ -21,7 +22,7 @@ const MAX_DEPTH = 4; // niveaux de dossiers maximum (racine = niveau 1)
 
 /* ---------- Données ---------- */
 let db = load();
-const ui = { folder: null, showDone: false, lastFolder: null };
+const ui = { folder: null, showDone: false, lastFolder: null, selecting: false, sel: new Set() };
 
 function load() {
   try {
@@ -113,7 +114,14 @@ function goBack() {
 function render() {
   ui.folder = route();
   const home = ui.folder === null;
+  if (!home) ui.selecting = false;
   $('#back').hidden = home;
+  $('#select').hidden = !home;
+  $('#select').textContent = ui.selecting ? 'OK' : 'Sélectionner';
+  $('#select').style.fontWeight = ui.selecting ? '600' : '';
+  $('#menu').hidden = ui.selecting;
+  $('#selbar').hidden = !ui.selecting;
+  document.body.classList.toggle('selecting', ui.selecting);
   $('#add').hidden = home;
   if (!home) {
     const f = folderOf(ui.folder);
@@ -123,16 +131,19 @@ function render() {
   home ? renderHome() : renderList();
 }
 
-// Ligne d'un dossier (accueil et sous-dossiers)
+// Ligne d'un dossier (accueil et sous-dossiers) : balayer vers la gauche révèle « Supprimer »
 const folderRow = f => {
   const n = childrenOf(f.id).length;
   return `
-      <li class="row" data-id="${esc(f.id)}">
-        <a class="link" href="#f-${encodeURIComponent(f.id)}">
-          <span class="dot" style="background:${f.color}">${ICON.folder}</span>
-          <span class="name">${esc(f.name)}${n ? `<small class="sub">${n} sous-dossier${n > 1 ? 's' : ''}</small>` : ''}</span><span class="count">${openCount(f.id)}</span>
-        </a>
-        <span class="handle" aria-label="Déplacer">${ICON.grip}</span>
+      <li class="frow" data-id="${esc(f.id)}">
+        <button class="swipe-del" tabindex="-1">${ICON.trash}<span>Supprimer</span></button>
+        <div class="row slide">
+          <a class="link" href="#f-${encodeURIComponent(f.id)}" draggable="false">
+            <span class="dot" style="background:${f.color}">${ICON.folder}</span>
+            <span class="name">${esc(f.name)}${n ? `<small class="sub">${n} sous-dossier${n > 1 ? 's' : ''}</small>` : ''}</span><span class="count">${openCount(f.id)}</span>
+          </a>
+          <span class="handle" aria-label="Déplacer">${ICON.grip}</span>
+        </div>
       </li>`;
 };
 // Réordonne des dossiers frères : ils reprennent leurs places dans le tableau global
@@ -147,8 +158,9 @@ function reorderIn(arr, ids) {
 /* ---------- Écran d'accueil : liste des dossiers ---------- */
 function renderHome() {
   const title = $('#title');
-  title.textContent = 'Dossiers';
   title.style.color = '';
+  if (ui.selecting) return renderSelect();
+  title.textContent = 'Dossiers';
   $('#view').innerHTML = `
     <a class="row card" href="#all">
       <span class="dot" style="background:#636366">${ICON.all}</span>
@@ -158,10 +170,131 @@ function renderHome() {
     <ul class="list" id="folders">${childrenOf(null).map(folderRow).join('')}
     </ul>
     <button class="ghost" id="newFolder">+ Nouveau dossier</button>
+    <p class="hint">Pour supprimer : balaye un dossier vers la gauche, ou touche « Sélectionner » pour en supprimer plusieurs d’un coup.</p>
     <p class="hint">Tes tâches sont enregistrées sur cet appareil uniquement. Pense à exporter une sauvegarde de temps en temps (menu •••).</p>`;
   $('#newFolder').onclick = () => folderSheet(null, null);
   sortable($('#folders'), ids => reorderIn(db.folders, ids));
 }
+
+/* ---------- Mode Sélection : supprimer plusieurs dossiers ---------- */
+// Un dossier est coché s'il est sélectionné ou si l'un de ses parents l'est (il part avec lui)
+const inheritedSel = f => pathOf(f).slice(0, -1).some(x => ui.sel.has(x.id));
+// Ids de tous les dossiers qui seront supprimés (sélection + sous-dossiers)
+function selectionIds() {
+  const ids = new Set();
+  for (const id of ui.sel) { const f = folderOf(id); if (f) subtreeIds(f).forEach(x => ids.add(x)); }
+  return ids;
+}
+function setSelecting(on) {
+  ui.selecting = on;
+  ui.sel.clear();
+  closeSwipe();
+  scrollTo(0, 0);
+  render();
+}
+function renderSelect() {
+  const n = selectionIds().size;
+  $('#title').textContent = n ? `${n} sélectionné${n > 1 ? 's' : ''}` : 'Sélectionner';
+  $('#view').innerHTML = `
+    <p class="hint top-hint">Coche les dossiers à supprimer. Un dossier coché emporte ses sous-dossiers et ses tâches.</p>
+    <ul class="list" id="pick">${treeOrder().map(({ f, lvl }) => {
+      const inh = inheritedSel(f), on = inh || ui.sel.has(f.id);
+      const t = db.tasks.filter(x => x.folderId === f.id).length;
+      return `<li class="row pick${on ? ' on' : ''}${inh ? ' inh' : ''}" data-id="${esc(f.id)}" style="padding-left:${14 + lvl * 22}px" role="checkbox" aria-checked="${on}">
+        <span class="tick"></span>
+        <span class="dot" style="background:${f.color}">${ICON.folder}</span>
+        <span class="name">${esc(f.name)}<small class="sub">${t} tâche${t > 1 ? 's' : ''}</small></span>
+      </li>`;
+    }).join('')}</ul>`;
+  const all = db.folders.length && childrenOf(null).every(f => ui.sel.has(f.id));
+  $('#selAll').textContent = all ? 'Tout désélectionner' : 'Tout sélectionner';
+  const del = $('#selDel');
+  del.disabled = !n;
+  del.textContent = n ? `Supprimer (${n})` : 'Supprimer';
+}
+$('#view').addEventListener('click', e => {
+  const li = e.target.closest('.pick');
+  if (!li || !ui.selecting) return;
+  const f = folderOf(li.dataset.id);
+  if (!f || inheritedSel(f)) return;  // déjà emporté par un parent coché
+  if (ui.sel.has(f.id)) ui.sel.delete(f.id);
+  else {
+    ui.sel.add(f.id);
+    // Les sous-dossiers déjà cochés sont désormais inclus via ce parent
+    subtreeIds(f).forEach(id => { if (id !== f.id) ui.sel.delete(id); });
+  }
+  renderSelect();
+});
+$('#select').onclick = () => setSelecting(!ui.selecting);
+$('#selAll').onclick = () => {
+  const roots = childrenOf(null);
+  const all = roots.every(f => ui.sel.has(f.id));
+  ui.sel.clear();
+  if (!all) roots.forEach(f => ui.sel.add(f.id));
+  renderSelect();
+};
+$('#selDel').onclick = () => {
+  const roots = db.folders.filter(f => ui.sel.has(f.id) && !inheritedSel(f));
+  if (roots.length) deleteFolders(roots, () => setSelecting(false));
+};
+
+/* ---------- Balayage vers la gauche sur un dossier → bouton Supprimer ---------- */
+const SWIPE = 96;   // largeur du bouton révélé (px)
+let openRow = null, swipedAt = 0;
+function closeSwipe(except) {
+  if (openRow && openRow !== except) { openRow.querySelector('.slide').style.transform = ''; openRow.classList.remove('open'); openRow = null; }
+}
+$('#view').addEventListener('pointerdown', e => {
+  const li = e.target.closest('.frow');
+  if (!li || e.target.closest('.handle') || e.target.closest('.swipe-del') || ui.selecting) { if (!e.target.closest('.swipe-del')) closeSwipe(); return; }
+  closeSwipe(li);
+  const slide = li.querySelector('.slide');
+  const x0 = e.clientX, y0 = e.clientY, base = li.classList.contains('open') ? -SWIPE : 0;
+  let mode = null, dx = 0;
+  const move = ev => {
+    dx = ev.clientX - x0;
+    const dy = ev.clientY - y0;
+    if (!mode) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      mode = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'scroll';
+      if (mode === 'swipe') { slide.style.transition = 'none'; li.classList.add('swiping'); try { li.setPointerCapture(ev.pointerId); } catch (err) { /* pas grave */ } }
+    }
+    if (mode !== 'swipe') return;
+    ev.preventDefault();
+    slide.style.transform = `translateX(${Math.max(-SWIPE * 1.6, Math.min(0, base + dx))}px)`;
+  };
+  const up = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+    if (mode !== 'swipe') return;
+    swipedAt = Date.now();
+    li.classList.remove('swiping');
+    slide.style.transition = '';
+    const open = base + dx < -SWIPE / 2;
+    slide.style.transform = open ? `translateX(${-SWIPE}px)` : '';
+    li.classList.toggle('open', open);
+    openRow = open ? li : null;
+  };
+  document.addEventListener('pointermove', move, { passive: false });
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
+});
+// Après un balayage, le « clic » qui suit ne doit pas ouvrir le dossier ; un toucher sur une ligne ouverte la referme
+$('#view').addEventListener('click', e => {
+  const del = e.target.closest('.swipe-del');
+  if (del) {
+    const f = folderOf(del.closest('.frow').dataset.id);
+    closeSwipe();
+    if (f) deleteFolders([f]);
+    return;
+  }
+  const li = e.target.closest('.frow');
+  if (li && (Date.now() - swipedAt < 400 || li.classList.contains('open'))) {
+    e.preventDefault();
+    if (Date.now() - swipedAt >= 400) closeSwipe();
+  }
+}, true);
 
 /* ---------- Écran d'un dossier (ou « Toutes ») ---------- */
 function renderList() {
@@ -324,7 +457,10 @@ function closeSheet() {
 $('#sheet').addEventListener('click', e => {
   if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#sheet').hidden) closeSheet(); else if (ui.selecting) setSelecting(false);
+});
 
 // Menu d'actions : [{label, fn, danger}]
 function actionSheet(title, actions) {
@@ -399,7 +535,8 @@ $('#menu').onclick = () => {
     { label: 'Exporter une sauvegarde', fn: exportData },
     { label: 'Importer une sauvegarde', fn: () => $('#file').click() }
   ];
-  if (ui.folder === null) return actionSheet('', [{ label: 'Nouveau dossier', fn: () => folderSheet(null, null) }, ...backup]);
+  if (ui.folder === null) return actionSheet('', [{ label: 'Nouveau dossier', fn: () => folderSheet(null, null) },
+    { label: 'Supprimer des dossiers…', danger: true, fn: () => setSelecting(true) }, ...backup]);
   if (ui.folder === 'all') return actionSheet('', [{ label: 'Effacer les tâches terminées', fn: clearDone }, ...backup]);
   const f = folderOf(ui.folder);
   actionSheet(pathLabel(f), [
@@ -447,28 +584,43 @@ function moveFolderSheet(f) {
   actionSheet(`Déplacer « ${f.name} » dans…`, actions);
 }
 
-function deleteFolder(f) {
-  const ids = subtreeIds(f);
-  if (ids.size === db.folders.length) return toast('Garde au moins un dossier');
-  const n = db.tasks.filter(t => ids.has(t.folderId)).length, s = ids.size - 1;
+const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+// Supprime un ou plusieurs dossiers (avec leurs sous-dossiers et tâches), après confirmation, avec « Annuler »
+function deleteFolders(list, after) {
+  const ids = new Set();
+  list.forEach(f => subtreeIds(f).forEach(id => ids.add(id)));
+  if (ids.size >= db.folders.length) return toast('Garde au moins un dossier');
+  const n = db.tasks.filter(t => ids.has(t.folderId)).length, s = ids.size - list.length;
   const parts = [];
-  if (s) parts.push(`${s} sous-dossier${s > 1 ? 's' : ''}`);
-  if (n) parts.push(`${n} tâche${n > 1 ? 's' : ''}`);
-  confirmSheet(`Supprimer « ${f.name} » ?`,
-    parts.length ? `Ses ${parts.join(' et ')} seront aussi supprimés.` : 'Le dossier est vide.',
-    'Supprimer', () => {
-      const before = { folders: db.folders.slice(), tasks: db.tasks.slice() };
-      db.folders = db.folders.filter(x => !ids.has(x.id));
-      db.tasks = db.tasks.filter(t => !ids.has(t.folderId));
-      save();
-      location.hash = hashOf(f.parentId);
+  if (s) parts.push(plural(s, 'sous-dossier'));
+  if (n) parts.push(plural(n, 'tâche'));
+  const one = list.length === 1 ? list[0] : null;
+  const title = one ? `Supprimer « ${one.name} » ?` : `Supprimer ${list.length} dossiers ?`;
+  const text = parts.length ? `${one ? 'Ses' : 'Leurs'} ${parts.join(' et ')} seront aussi supprimés.`
+    : one ? 'Le dossier est vide.' : 'Les dossiers sont vides.';
+  confirmSheet(title, text, 'Supprimer', () => {
+    const before = { folders: db.folders.slice(), tasks: db.tasks.slice() };
+    const here = ui.folder;
+    db.folders = db.folders.filter(x => !ids.has(x.id));
+    db.tasks = db.tasks.filter(t => !ids.has(t.folderId));
+    ui.sel.clear();
+    save();
+    if (after) after();
+    // Si on était dans un dossier supprimé, on remonte au premier parent restant
+    if (here && here !== 'all' && ids.has(here)) {
+      let p = before.folders.find(x => x.id === here);
+      while (p && ids.has(p.id)) p = before.folders.find(x => x.id === p.parentId);
+      location.hash = hashOf(p ? p.id : null);
+    }
+    render();
+    toast(one ? `Dossier « ${one.name} » supprimé` : `${list.length} dossiers supprimés`, () => {
+      db.folders = before.folders; db.tasks = before.tasks; save();
+      if (here && location.hash !== '#' + hashOf(here)) location.hash = hashOf(here);
       render();
-      toast(`Dossier « ${f.name} » supprimé`, () => {
-        db.folders = before.folders; db.tasks = before.tasks; save();
-        location.hash = hashOf(f.id); render();
-      });
     });
+  });
 }
+const deleteFolder = f => deleteFolders([f]);
 
 /* ---------- Sauvegarde : export / import JSON ---------- */
 async function exportData() {
@@ -510,7 +662,7 @@ function toast(msg, undo) {
 }
 
 /* ---------- Démarrage ---------- */
-addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; render(); });
+addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; render(); });
 render();
 save();
 // Demande au navigateur de ne pas purger le stockage

@@ -1,5 +1,5 @@
 /* Service worker : réseau d'abord (mises à jour), cache en secours (hors-ligne) */
-const CACHE = 'taches-v2';
+const CACHE = 'taches-v3';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
