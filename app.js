@@ -46,6 +46,10 @@ const addDays = (s, n) => { const d = dateOf(s); d.setDate(d.getDate() + n); ret
 const validDate = s => typeof s === 'string' && DATE_RE.test(s) && isoOf(dateOf(s)) === s;
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const fmtTime = t => t.replace(/^0(\d)/, '$1').replace(':', 'h');
+const toMin = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const ofMin = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+// « 9h », « 9h – 10h30 »
+const fmtSpan = t => t.dueTime ? fmtTime(t.dueTime) + (t.endTime ? ` – ${fmtTime(t.endTime)}` : '') : '';
 const daysFromToday = s => Math.round((dateOf(s) - dateOf(todayISO())) / 864e5);
 // « Aujourd’hui », « Demain », « Hier », sinon « Mercredi 17 décembre »
 function dayLabel(s, short = false) {
@@ -73,7 +77,7 @@ function load() {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d) return sanitize(d);
   } catch (e) { /* données absentes ou illisibles : on repart à zéro */ }
-  return { v: 4, allSort: 'manual', folders: [
+  return { v: 5, allSort: 'manual', folders: [
     { id: uid(), name: 'Perso', color: COLORS[0], parentId: null },
     { id: uid(), name: 'Travail', color: COLORS[2], parentId: null }
   ], tasks: [] };
@@ -86,6 +90,7 @@ function save() {
 // v1 (sans sous-dossiers) → v2 : parentId ajouté, les anciens dossiers deviennent des dossiers racine
 // v2 → v3 : priorité par tâche (1 à 5, Normal par défaut) + mode de tri par dossier (manuel / priorité)
 // v3 → v4 : échéance facultative par tâche (dueDate AAAA-MM-JJ, dueTime HH:MM), null si absente
+// v4 → v5 : heure de fin facultative (endTime HH:MM, après dueTime), null si absente
 function sanitize(d) {
   if (!d || !Array.isArray(d.folders) || !Array.isArray(d.tasks)) throw new Error('format');
   const folders = d.folders.filter(f => f && f.id != null && f.name)
@@ -107,11 +112,12 @@ function sanitize(d) {
     .map(t => ({ id: String(t.id), folderId: String(t.folderId), title: String(t.title).slice(0, 500),
       note: t.note ? String(t.note).slice(0, 2000) : '', done: !!t.done, created: +t.created || Date.now(),
       priority: prioOf(t.priority), ...dueOf(t) }));
-  return { v: 4, allSort: d.allSort === 'prio' ? 'prio' : 'manual', folders, tasks };
+  return { v: 5, allSort: d.allSort === 'prio' ? 'prio' : 'manual', folders, tasks };
 }
 function dueOf(t) {
   const dueDate = validDate(t.dueDate) ? t.dueDate : null;
-  return { dueDate, dueTime: dueDate && TIME_RE.test(t.dueTime) ? t.dueTime : null };
+  const dueTime = dueDate && TIME_RE.test(t.dueTime) ? t.dueTime : null;
+  return { dueDate, dueTime, endTime: dueTime && TIME_RE.test(t.endTime) && t.endTime > dueTime ? t.endTime : null };
 }
 const folderOf = id => db.folders.find(f => f.id === id);
 const childrenOf = pid => db.folders.filter(f => f.parentId === pid);
@@ -151,6 +157,7 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'all') return 'all';
   if (h === 'plan') return 'plan';
+  if (h.startsWith('j-') && validDate(h.slice(2))) { ui.day = h.slice(2); return 'day'; }
   if (h.startsWith('f-') && folderOf(h.slice(2))) return h.slice(2);
   return null;
 }
@@ -158,6 +165,7 @@ let cameFrom; // écran précédent (undefined au lancement)
 const hashOf = r => r === null ? '' : r === 'all' ? 'all' : 'f-' + encodeURIComponent(r);
 // Retour : vers le dossier parent (ou l'accueil) ; history.back() si on en vient, pour ne pas empiler l'historique
 function goBack() {
+  if (ui.folder === 'day') { if (cameFrom === 'plan') history.back(); else location.hash = 'plan'; return; }
   const f = folderOf(ui.folder);
   const target = f && f.parentId ? f.parentId : null;
   if (cameFrom === target) history.back(); else location.hash = hashOf(target);
@@ -165,30 +173,33 @@ function goBack() {
 
 function render() {
   ui.folder = route();
-  const home = ui.folder === null, plan = ui.folder === 'plan', multi = plan || ui.folder === 'all';
+  const home = ui.folder === null, plan = ui.folder === 'plan', dayv = ui.folder === 'day', cal = plan || dayv;
+  const multi = ui.folder === 'all';
   if (!home) ui.selecting = false;
   $('#back').hidden = home || plan;
-  $('#today').hidden = !plan || (ui.day || todayISO()) === todayISO();
+  $('#today').hidden = !cal || (ui.day || todayISO()) === todayISO();
   $('#select').hidden = !home;
   $('#select').textContent = ui.selecting ? 'OK' : 'Sélectionner';
   $('#select').style.fontWeight = ui.selecting ? '600' : '';
   $('#menu').hidden = ui.selecting;
   $('#selbar').hidden = !ui.selecting;
   document.body.classList.toggle('selecting', ui.selecting);
-  $('#add').hidden = home;
+  $('#add').hidden = home || cal; // pas d'ajout depuis le Planning
   $('#add').classList.toggle('multi', multi);
-  // Sélecteur de dossier pour l'ajout, dans « Toutes » et le Planning
+  // Sélecteur de dossier pour l'ajout, dans « Toutes »
   const sel = $('#addFolder');
   sel.hidden = !multi;
   if (multi) sel.innerHTML = folderOptions(folderOf(ui.lastFolder) ? ui.lastFolder : treeOrder()[0].f.id);
-  $('#kicker').hidden = !(home || plan) || ui.selecting;
+  $('#kicker').hidden = !(home || cal) || ui.selecting;
   if (home) { const d = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); $('#kicker').textContent = d[0].toUpperCase() + d.slice(1); }
-  if (!home && !plan) {
+  if (dayv) $('#back').textContent = '‹ Planning';
+  else if (!home && !plan) {
     const f = folderOf(ui.folder);
     const parent = f && folderOf(f.parentId);
     $('#back').textContent = '‹ ' + (parent ? parent.name : 'Dossiers');
   }
-  home ? renderHome() : plan ? renderPlan() : renderList();
+  if (!dayv) dayScrolled = null;
+  home ? renderHome() : plan ? renderPlan() : dayv ? renderDay() : renderList();
   renderTabs();
   paintAddDue();
 }
@@ -456,12 +467,12 @@ const prioBadge = l => `<span class="pb" style="background:${PRIOS[l].c}" title=
 // o : { drag: poignée ≡, folder: dossier d'origine, due: étiquette d'échéance, time: heure devant le titre }
 function taskRow(t, o = {}) {
   const f = folderOf(t.folderId);
-  const due = o.due && t.dueDate ? `<span class="due${isLate(t) ? ' late' : ''}">${ICON.cal}${dayLabel(t.dueDate, true)}${t.dueTime ? ` · ${fmtTime(t.dueTime)}` : ''}</span>` : '';
+  const due = o.due && t.dueDate ? `<span class="due${isLate(t) ? ' late' : ''}">${ICON.cal}${dayLabel(t.dueDate, true)}${t.dueTime ? ` · ${fmtSpan(t)}` : ''}</span>` : '';
   const tag = o.folder ? `<span class="tag" style="color:${f.color}">${esc(pathLabel(f))}</span>` : '';
   return `<li class="row task p${t.priority}${t.done ? ' is-done' : ''}" data-id="${esc(t.id)}" style="--p:${PRIOS[t.priority].c}">
     <button class="check" style="--c:${f.color}" aria-label="${t.done ? 'Marquer à faire' : 'Marquer comme faite'}"></button>
     <div class="txt">
-      <span class="t">${o.time && t.dueTime ? `<span class="hr">${fmtTime(t.dueTime)}</span>` : ''}${prioBadge(t.priority)}${esc(t.title)}</span>
+      <span class="t">${o.time && t.dueTime ? `<span class="hr">${fmtSpan(t)}</span>` : ''}${prioBadge(t.priority)}${esc(t.title)}</span>
       ${t.note ? `<span class="n">${esc(t.note)}</span>` : ''}
       ${due || tag ? `<span class="meta">${due}${tag}</span>` : ''}
     </div>
@@ -495,7 +506,7 @@ $('#add').addEventListener('submit', e => {
   ui.lastFolder = folderId;
   const due = addDue();
   db.tasks.push({ id: uid(), folderId, title, note: '', done: false, created: Date.now(), priority: ui.addPrio,
-    dueDate: due.d, dueTime: due.d ? due.t : null });
+    dueDate: due.d, dueTime: due.d ? due.t : null, endTime: due.d && due.t ? due.e : null });
   save();
   inp.value = '';
   render();
@@ -541,20 +552,24 @@ function clearDone() {
 }
 
 /* ---------- Échéance : raccourcis + date + heure (ajout et modification) ---------- */
-const dueFields = (d, t) => `
+const dueFields = (d, t, e) => `
   <div class="seg" role="group" aria-label="Raccourcis de date">
     <button type="button" data-q="none">Aucune</button>
     <button type="button" data-q="0">Aujourd’hui</button>
     <button type="button" data-q="1">Demain</button>
   </div>
+  <label class="dlab"><span class="label">Date</span><input type="date" class="field" id="dd" value="${d || ''}"></label>
   <div class="dt">
-    <label><span class="label">Date</span><input type="date" class="field" id="dd" value="${d || ''}"></label>
-    <label><span class="label">Heure</span><input type="time" class="field" id="dh" value="${t || ''}"></label>
+    <label><span class="label">Début</span><input type="time" class="field" id="dh" value="${t || ''}"></label>
+    <label><span class="label">Fin</span><input type="time" class="field" id="de" value="${e || ''}"></label>
   </div>
-  <button type="button" class="ghost small" id="noTime">✕ Retirer l’heure</button>`;
-// Branche les champs ; renvoie une fonction qui lit { d, t } (null si vide)
+  <p class="err" id="dErr" hidden>L’heure de fin doit être après le début.</p>
+  <button type="button" class="ghost small" id="noTime">✕ Retirer les heures</button>`;
+// Branche les champs ; renvoie une fonction qui lit { d, t, e } (null si vide), ou null si fin ≤ début
 function wireDue(p) {
-  const di = p.querySelector('#dd'), hi = p.querySelector('#dh'), nt = p.querySelector('#noTime');
+  const di = p.querySelector('#dd'), hi = p.querySelector('#dh'), ei = p.querySelector('#de'), nt = p.querySelector('#noTime');
+  const err = p.querySelector('#dErr');
+  const bad = () => TIME_RE.test(hi.value) && TIME_RE.test(ei.value) && ei.value <= hi.value;
   const sync = () => {
     const v = validDate(di.value) ? di.value : '';
     p.querySelectorAll('.seg button').forEach(b => {
@@ -562,41 +577,49 @@ function wireDue(p) {
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
     });
     hi.closest('label').classList.toggle('off', !v);
-    nt.hidden = !hi.value;
+    ei.closest('label').classList.toggle('off', !hi.value);
+    nt.hidden = !hi.value && !ei.value;
+    err.hidden = !bad();
   };
   p.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
     di.value = b.dataset.q === 'none' ? '' : addDays(todayISO(), +b.dataset.q);
-    if (!di.value) hi.value = '';
+    if (!di.value) hi.value = ei.value = '';
     sync();
   });
   di.addEventListener('input', sync); di.addEventListener('change', sync);
   // Une heure sans date : la tâche est pour aujourd'hui
   const onTime = () => { if (hi.value && !validDate(di.value)) di.value = todayISO(); sync(); };
-  hi.addEventListener('input', onTime); hi.addEventListener('change', onTime);
-  nt.onclick = () => { hi.value = ''; sync(); };
+  hi.addEventListener('input', onTime);
+  // Début déplacé après la fin : la fin suit (1 h après le début)
+  hi.addEventListener('change', () => { if (bad()) ei.value = ofMin(Math.min(toMin(hi.value) + 60, 23 * 60 + 59)); onTime(); });
+  // Une fin sans début : début 1 h avant
+  const onEnd = () => { if (ei.value && !hi.value) hi.value = ofMin(Math.max(toMin(ei.value) - 60, 0)); onTime(); };
+  ei.addEventListener('input', sync); ei.addEventListener('change', onEnd);
+  nt.onclick = () => { hi.value = ei.value = ''; sync(); };
   sync();
   return () => {
-    const d = validDate(di.value) ? di.value : null;
-    return { d, t: d && TIME_RE.test(hi.value) ? hi.value : null };
+    if (bad()) { err.hidden = false; ei.focus(); return null; }
+    const d = validDate(di.value) ? di.value : null, t = d && TIME_RE.test(hi.value) ? hi.value : null;
+    return { d, t, e: t && TIME_RE.test(ei.value) ? ei.value : null };
   };
 }
-// Échéance de la saisie rapide : choisie, sinon le jour affiché dans le Planning, sinon aucune
-const addDue = () => ui.addDue || (ui.folder === 'plan' ? { d: ui.day || todayISO(), t: null } : { d: null, t: null });
+// Échéance de la saisie rapide : choisie, sinon aucune
+const addDue = () => ui.addDue || { d: null, t: null, e: null };
 function paintAddDue() {
-  const b = $('#addDue'), { d, t } = addDue();
+  const b = $('#addDue'), { d, t, e } = addDue();
   const n = d ? daysFromToday(d) : null;
   b.classList.toggle('set', !!d);
   b.innerHTML = !d ? ICON.cal : n === 0 ? 'Auj.' : n === 1 ? 'Dem.' : `${+d.slice(8)}/${+d.slice(5, 7)}`;
-  b.setAttribute('aria-label', d ? `Échéance : ${dayLabel(d)}${t ? ' à ' + fmtTime(t) : ''}` : 'Ajouter une date');
+  b.setAttribute('aria-label', d ? `Échéance : ${dayLabel(d)}${t ? ' à ' + fmtTime(t) : ''}${e ? ' jusqu’à ' + fmtTime(e) : ''}` : 'Ajouter une date');
 }
 $('#addDue').onclick = () => {
   const cur = addDue();
   openSheet(`<h3>Date de la tâche</h3>
-    <form id="df">${dueFields(cur.d, cur.t)}
+    <form id="df">${dueFields(cur.d, cur.t, cur.e)}
       <div class="btns"><button type="button" class="ghost" data-close>Annuler</button><button class="primary">OK</button></div>
     </form>`, p => {
     const get = wireDue(p);
-    p.querySelector('#df').onsubmit = e => { e.preventDefault(); ui.addDue = get(); paintAddDue(); closeSheet(); $('#addInput').focus(); };
+    p.querySelector('#df').onsubmit = ev => { ev.preventDefault(); const v = get(); if (!v) return; ui.addDue = v; paintAddDue(); closeSheet(); $('#addInput').focus(); };
   });
 };
 
@@ -606,7 +629,7 @@ const TABS = [
   { id: 'tasks', label: 'Tâches',   icon: () => ICON.tasks, home: '', hash: () => ui.tasksHash },
   { id: 'plan',  label: 'Planning', icon: () => ICON.plan(new Date().getDate()), home: 'plan', hash: () => 'plan', badge: planBadge }
 ];
-const tabOf = r => r === 'plan' ? 'plan' : 'tasks';
+const tabOf = r => r === 'plan' || r === 'day' ? 'plan' : 'tasks';
 // Pastille du Planning : tâches du jour + en retard (rouge s'il y a du retard)
 function planBadge() {
   const t0 = todayISO();
@@ -632,7 +655,10 @@ $('#tabs').addEventListener('click', e => {
   if (location.hash.slice(1) !== h) location.hash = h;
   scrollTo(0, 0);
 });
-const goToday = () => { ui.day = todayISO(); ui.addDue = null; $('#view').innerHTML = ''; render(); scrollTo(0, 0); };
+const goToday = () => {
+  if (ui.folder === 'day') return openDay(todayISO(), true);
+  ui.day = todayISO(); ui.addDue = null; $('#view').innerHTML = ''; render(); scrollTo(0, 0);
+};
 $('#today').onclick = goToday;
 
 /* ---------- Page Planning ---------- */
@@ -648,7 +674,6 @@ function renderPlan() {
   const late = open.filter(t => t.dueDate < t0 && t.dueDate !== ui.day).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byTime(a, b));
   const day = dated.filter(t => t.dueDate === ui.day).sort((a, b) => a.done - b.done || byTime(a, b));
   const dayOpen = day.filter(t => !t.done).length;
-  const next = open.filter(t => t.dueDate > t0 && t.dueDate !== ui.day).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byTime(a, b));
   const undated = db.tasks.filter(t => !t.done && !t.dueDate);
 
   // Bandeau des jours : lettre du jour, numéro, point de la priorité la plus haute du jour
@@ -664,24 +689,13 @@ function renderPlan() {
   }).join('');
 
   const sec = (title, n, color, cls = '') => `<h2 class="sec${cls}">${title}${n ? `<span class="pill" style="--c:${color}">${n}</span>` : ''}</h2>`;
-  let upcoming = '', cur = null;
-  for (const t of next) {
-    if (t.dueDate !== cur) {
-      if (cur) upcoming += '</ul>';
-      cur = t.dueDate;
-      upcoming += `<button class="dh" data-day="${cur}">${dayLabel(cur)}</button><ul class="list">`;
-    }
-    upcoming += taskRow(t, { folder: true, time: true });
-  }
-  if (cur) upcoming += '</ul>';
 
   $('#view').innerHTML = `
     <div class="strip" id="strip">${strip}</div>
     ${late.length ? `${sec('En retard', late.length, '#d70015', ' late')}<ul class="list late">${late.map(t => taskRow(t, { folder: true, due: true })).join('')}</ul>` : ''}
-    ${sec(dayLabel(ui.day), dayOpen, '#0a84ff')}
+    <button class="sec dlink" data-day="${ui.day}">${dayLabel(ui.day)}${dayOpen ? `<span class="pill" style="--c:#0a84ff">${dayOpen}</span>` : ''}<span class="chev">›</span></button>
     ${day.length ? `<ul class="list">${day.map(t => taskRow(t, { folder: true, time: true })).join('')}</ul>`
       : '<div class="empty-day">Rien de prévu ce jour-là.</div>'}
-    ${next.length ? `${sec('À venir', next.length, '#0a84ff')}${upcoming}` : ''}
     ${undated.length ? `
       <button class="ghost small" id="toggleUndated">${ui.showUndated ? 'Masquer' : 'Afficher'} les tâches sans date (${undated.length})</button>
       ${ui.showUndated ? `<ul class="list">${undated.map(t => taskRow(t, { folder: true })).join('')}</ul>` : ''}` : ''}`;
@@ -700,17 +714,98 @@ function renderPlan() {
   const tu = $('#toggleUndated');
   if (tu) tu.onclick = () => { ui.showUndated = !ui.showUndated; render(); };
 }
-// Choix d'un jour (bandeau ou titre d'un jour à venir)
+// Appui sur un jour (bandeau, titre du jour, semaine de la vue Jour) : vue Jour heure par heure
 $('#view').addEventListener('click', e => {
   const b = e.target.closest('[data-day]');
-  if (!b || ui.folder !== 'plan') return;
-  const fromList = b.classList.contains('dh');
-  ui.day = b.dataset.day;
-  ui.addDue = null;
-  if (fromList) $('#view').innerHTML = '';
-  render();
-  if (fromList) scrollTo(0, 0);
+  if (!b || (ui.folder !== 'plan' && ui.folder !== 'day')) return;
+  openDay(b.dataset.day, ui.folder === 'day');
 });
+// replace : on change de jour dans la vue Jour sans empiler l'historique (« ‹ Planning » ramène au Planning)
+function openDay(d, replace) {
+  if (replace) location.replace('#j-' + d); else location.hash = 'j-' + d;
+}
+
+/* ---------- Vue Jour (agenda heure par heure) ---------- */
+const HOUR = 52;       // hauteur d'une heure, en px
+const DEF_LEN = 60;    // durée affichée d'une tâche sans heure de fin, en minutes
+const MIN_LEN = 25;    // durée minimale affichée, pour rester lisible
+let dayScrolled = null, nowTimer;
+function renderDay() {
+  const d = ui.day, t0 = todayISO(), n = daysFromToday(d);
+  const full = cap(dateOf(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+  $('#title').textContent = dayLabel(d);
+  $('#title').style.color = '';
+  $('#kicker').textContent = Math.abs(n) <= 1 ? full : cap(dateOf(d).toLocaleDateString('fr-FR', { year: 'numeric' }));
+
+  const tasks = db.tasks.filter(t => t.dueDate === d);
+  const allDay = tasks.filter(t => !t.dueTime).sort((a, b) => a.done - b.done || a.priority - b.priority);
+  const timed = tasks.filter(t => t.dueTime).map(t => {
+    const s = toMin(t.dueTime), e = t.endTime ? toMin(t.endTime) : Math.min(s + DEF_LEN, 1440);
+    return { t, s, e, ve: Math.min(Math.max(e, s + MIN_LEN), 1440) };
+  }).sort((a, b) => a.s - b.s || b.ve - a.ve);
+
+  // Chevauchements : groupes de tâches qui se touchent, chaque tâche dans la 1re colonne libre du groupe
+  let group = [], end = -1;
+  const flush = () => { const n = Math.max(...group.map(x => x.col)) + 1; group.forEach(x => x.n = n); group = []; };
+  for (const x of timed) {
+    if (group.length && x.s >= end) flush();
+    const cols = [];
+    for (const y of group) if (y.ve > x.s) cols[y.col] = true;
+    x.col = cols.findIndex(c => !c); if (x.col < 0) x.col = cols.length;
+    group.push(x); end = Math.max(end, x.ve);
+  }
+  if (group.length) flush();
+
+  // Semaine du jour affiché
+  const mon = addDays(d, -((dateOf(d).getDay() + 6) % 7));
+  const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).map((s, i) => {
+    const k = db.tasks.filter(t => !t.done && t.dueDate === s);
+    const p = k.length ? Math.min(...k.map(t => t.priority)) : 0;
+    return `<button class="day${s === d ? ' on' : ''}${s === t0 ? ' today' : ''}${s < t0 ? ' past' : ''}" data-day="${s}" aria-label="${dayLabel(s)}" aria-pressed="${s === d}">
+      <span class="wd">${'LMMJVSD'[i]}</span><span class="dn">${dateOf(s).getDate()}</span><span class="dd"${p ? ` style="--p:${PRIOS[p].c}"` : ''}></span></button>`;
+  }).join('');
+
+  const hours = Array.from({ length: 24 }, (_, h) => `<div class="hl" style="top:${h * HOUR}px"><span>${h}h</span></div>`).join('');
+  const evs = timed.map(({ t, s, ve, col, n }) => {
+    const f = folderOf(t.folderId), h = (ve - s) / 60 * HOUR, short = h < 44;
+    const lines = Math.max(1, Math.floor((h - 26) / 19)); // lignes de titre qui tiennent, l'heure reste visible
+    return `<div class="ev task p${t.priority}${t.done ? ' is-done' : ''}${short ? ' short' : ''}" data-id="${esc(t.id)}"
+      style="top:${s / 60 * HOUR}px;height:${h - 2}px;left:calc(${col} * 100% / ${n});width:calc(100% / ${n} - 3px);--p:${PRIOS[t.priority].c};--c:${f.color}">
+      <button class="check" aria-label="${t.done ? 'Marquer à faire' : 'Marquer comme faite'}"></button>
+      <div class="txt"><span class="t" style="-webkit-line-clamp:${lines}">${esc(t.title)}</span><span class="tm">${fmtSpan(t)}${n === 1 ? ` · ${esc(f.name)}` : ''}</span></div>
+    </div>`;
+  }).join('');
+
+  $('#view').innerHTML = `
+    <div class="wk"><button class="arr" data-day="${addDays(d, -1)}" aria-label="Jour précédent">‹</button>${week}<button class="arr" data-day="${addDays(d, 1)}" aria-label="Jour suivant">›</button></div>
+    ${allDay.length ? `<h2 class="sec">Toute la journée</h2><ul class="list">${allDay.map(t => taskRow(t, { folder: true })).join('')}</ul>` : ''}
+    <div class="calbox" id="calbox"><div class="cal" style="height:${24 * HOUR}px">${hours}<div class="evs">${evs}</div>${d === t0 ? '<div class="now" id="now"></div>' : ''}</div></div>`;
+
+  // La grille défile seule et remplit l'écran : semaine et « Toute la journée » restent visibles
+  const cal = $('#calbox');
+  const room = innerHeight - (cal.getBoundingClientRect().top + scrollY) - $('#tabs').offsetHeight - 14;
+  cal.style.height = Math.max(260, room) + 'px';
+  const placeNow = () => { const el = $('#now'); if (el) { const m = new Date(); el.style.top = (m.getHours() * 60 + m.getMinutes()) / 60 * HOUR + 'px'; } };
+  placeNow();
+  clearInterval(nowTimer);
+  if (d === t0) nowTimer = setInterval(() => { if (ui.folder === 'day') placeNow(); else clearInterval(nowTimer); }, 60000);
+  // 1er affichage du jour : on se place sur l'heure actuelle (aujourd'hui), sinon la 1re tâche, sinon 8h
+  if (dayScrolled !== d) {
+    dayScrolled = d;
+    const m = new Date(), h0 = d === t0 ? m.getHours() - 1 : timed.length ? Math.floor(timed[0].s / 60) - 1 : 8;
+    cal.scrollTop = Math.max(0, h0) * HOUR;
+    scrollTo(0, 0);
+  }
+  // Balayage gauche / droite sur la grille : jour suivant / précédent
+  let sx = null, sy = 0;
+  cal.ontouchstart = e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; };
+  cal.ontouchend = e => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) openDay(addDays(d, dx < 0 ? 1 : -1), true);
+  };
+}
 
 /* ---------- Glisser-déposer (poignée ≡) ---------- */
 function sortable(ul, onEnd) {
@@ -823,7 +918,7 @@ function taskSheet(t) {
       <input class="field" id="tt" maxlength="500" value="${esc(t.title)}" autocomplete="off">
       <textarea class="field" id="tn" maxlength="2000" placeholder="Note (facultatif)">${esc(t.note)}</textarea>
       <span class="label">Échéance</span>
-      ${dueFields(t.dueDate, t.dueTime)}
+      ${dueFields(t.dueDate, t.dueTime, t.endTime)}
       <span class="label">Priorité</span>
       ${prioPicker(t.priority)}
       <span class="label">Dossier</span>
@@ -840,13 +935,13 @@ function taskSheet(t) {
     p.querySelector('#tf').onsubmit = e => {
       e.preventDefault();
       const title = p.querySelector('#tt').value.trim();
-      if (!title) return;
+      const due = getDue();
+      if (!title || !due) return;
       t.title = title;
       t.note = p.querySelector('#tn').value.trim();
       t.folderId = p.querySelector('#tfo').value;
       t.priority = prio;
-      const due = getDue();
-      t.dueDate = due.d; t.dueTime = due.t;
+      t.dueDate = due.d; t.dueTime = due.t; t.endTime = due.e;
       save(); closeSheet(); render();
     };
   });
@@ -860,7 +955,7 @@ $('#menu').onclick = () => {
   ];
   if (ui.folder === null) return actionSheet('', [{ label: 'Nouveau dossier', fn: () => folderSheet(null, null) },
     { label: 'Supprimer des dossiers…', danger: true, fn: () => setSelecting(true) }, ...backup]);
-  if (ui.folder === 'plan') return actionSheet('', backup);
+  if (ui.folder === 'plan' || ui.folder === 'day') return actionSheet('', backup);
   if (ui.folder === 'all') return actionSheet('', [{ label: 'Effacer les tâches terminées', fn: clearDone }, ...backup]);
   const f = folderOf(ui.folder);
   actionSheet(pathLabel(f), [
@@ -986,11 +1081,11 @@ function toast(msg, undo) {
 }
 
 /* ---------- Démarrage ---------- */
-addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; ui.filter.clear(); ui.addPrio = DEF_PRIO; ui.addDue = null;
-  if (route() !== 'plan') ui.tasksHash = location.hash.slice(1);
+addEventListener('hashchange', () => { if (!(ui.folder === 'day' && route() === 'day')) cameFrom = ui.folder; ui.showDone = false; openRow = null; ui.filter.clear(); ui.addPrio = DEF_PRIO; ui.addDue = null;
+  if (tabOf(route()) !== 'plan') ui.tasksHash = location.hash.slice(1);
   if (nextView && route() === 'all') applyNextView(); nextView = null; paintAddPrio(); render(); });
 paintAddPrio();
-ui.tasksHash = route() === 'plan' ? '' : location.hash.slice(1);
+ui.tasksHash = tabOf(route()) === 'plan' ? '' : location.hash.slice(1);
 render();
 save();
 // Retour dans l'app (par ex. le lendemain) : « Aujourd’hui », retards et pastille à jour
