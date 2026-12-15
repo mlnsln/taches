@@ -19,17 +19,29 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HEX = /^#[0-9a-f]{6}$/i;
 const MAX_DEPTH = 4; // niveaux de dossiers maximum (racine = niveau 1)
+// Priorités : 1 = la plus importante. Critère unique = QUAND ça doit être fait, pour ne jamais hésiter.
+// Couleurs foncées : texte blanc lisible (contraste ≥ 4,5:1) en mode clair comme sombre.
+const PRIOS = {
+  1: { label: 'Urgent',    sub: 'Aujourd’hui. Si ce n’est pas fait, ça bloque ou ça coûte.', c: '#d70015' },
+  2: { label: 'Important', sub: 'Cette semaine. Une échéance proche ou quelqu’un attend.',   c: '#c93400' },
+  3: { label: 'Normal',    sub: 'Ce mois-ci. À faire pour de vrai, sans urgence.',             c: '#0060df' },
+  4: { label: 'Plus tard', sub: 'Pas de date. Utile, mais peut attendre sans conséquence.',     c: '#3f7468' },
+  5: { label: 'Un jour',   sub: 'Idée ou envie. Aucun engagement.',                             c: '#6e6e73' }
+};
+const LEVELS = [1, 2, 3, 4, 5];
+const DEF_PRIO = 3;
+const prioOf = v => (Number.isInteger(+v) && PRIOS[+v]) ? +v : DEF_PRIO;
 
 /* ---------- Données ---------- */
 let db = load();
-const ui = { folder: null, showDone: false, lastFolder: null, selecting: false, sel: new Set() };
+const ui = { folder: null, showDone: false, lastFolder: null, selecting: false, sel: new Set(), addPrio: DEF_PRIO, filter: new Set() };
 
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d) return sanitize(d);
   } catch (e) { /* données absentes ou illisibles : on repart à zéro */ }
-  return { v: 2, folders: [
+  return { v: 3, allSort: 'manual', folders: [
     { id: uid(), name: 'Perso', color: COLORS[0], parentId: null },
     { id: uid(), name: 'Travail', color: COLORS[2], parentId: null }
   ], tasks: [] };
@@ -40,11 +52,12 @@ function save() {
 }
 // Nettoie des données importées ou relues (types, couleurs, liens dossier ↔ tâche)
 // v1 (sans sous-dossiers) → v2 : parentId ajouté, les anciens dossiers deviennent des dossiers racine
+// v2 → v3 : priorité par tâche (1 à 5, Normal par défaut) + mode de tri par dossier (manuel / priorité)
 function sanitize(d) {
   if (!d || !Array.isArray(d.folders) || !Array.isArray(d.tasks)) throw new Error('format');
   const folders = d.folders.filter(f => f && f.id != null && f.name)
     .map(f => ({ id: String(f.id), name: String(f.name).slice(0, 40), color: HEX.test(f.color) ? f.color : COLORS[0],
-      parentId: f.parentId != null ? String(f.parentId) : null }));
+      parentId: f.parentId != null ? String(f.parentId) : null, sort: f.sort === 'prio' ? 'prio' : 'manual' }));
   if (!folders.length) throw new Error('vide');
   const ids = new Set(folders.map(f => f.id));
   const byId = new Map(folders.map(f => [f.id, f]));
@@ -59,8 +72,9 @@ function sanitize(d) {
   }
   const tasks = d.tasks.filter(t => t && t.id != null && t.title && ids.has(String(t.folderId)))
     .map(t => ({ id: String(t.id), folderId: String(t.folderId), title: String(t.title).slice(0, 500),
-      note: t.note ? String(t.note).slice(0, 2000) : '', done: !!t.done, created: +t.created || Date.now() }));
-  return { v: 2, folders, tasks };
+      note: t.note ? String(t.note).slice(0, 2000) : '', done: !!t.done, created: +t.created || Date.now(),
+      priority: prioOf(t.priority) }));
+  return { v: 3, allSort: d.allSort === 'prio' ? 'prio' : 'manual', folders, tasks };
 }
 const folderOf = id => db.folders.find(f => f.id === id);
 const childrenOf = pid => db.folders.filter(f => f.parentId === pid);
@@ -315,21 +329,48 @@ function renderList() {
   }
 
   const mine = db.tasks.filter(t => all || t.folderId === f.id);
-  const todo = mine.filter(t => !t.done), done = mine.filter(t => t.done);
+  const open = mine.filter(t => !t.done), done = mine.filter(t => t.done);
+  const byPrio = (all ? db.allSort : f.sort) === 'prio';
+  const fil = ui.filter;
+  let todo = fil.size ? open.filter(t => fil.has(t.priority)) : open;
+  if (byPrio) todo = todo.slice().sort((a, b) => a.priority - b.priority); // tri stable : l'ordre manuel est gardé dans chaque niveau
+  const shownDone = fil.size ? done.filter(t => fil.has(t.priority)) : done;
+  const cnt = l => open.filter(t => t.priority === l).length;
+  const tools = open.length ? `
+    <div class="ptools">
+      <div class="chips" role="group" aria-label="Filtrer par priorité">${LEVELS.map(l => `<button class="chip${fil.has(l) ? ' on' : ''}" data-l="${l}" style="--p:${PRIOS[l].c}" aria-pressed="${fil.has(l)}" aria-label="${PRIOS[l].label} (${cnt(l)})"><b>${l}</b>${cnt(l)}</button>`).join('')}</div>
+      <button class="ghost small" id="sortMode">${byPrio ? '⇅ Tri : priorité' : '⇅ Tri : manuel'}</button>
+    </div>
+    ${fil.size ? `<p class="hint ftxt">Filtre : ${[...fil].sort().map(l => PRIOS[l].label).join(', ')} · <button class="ghost small" id="clearFil">Tout afficher</button></p>` : ''}` : '';
   $('#view').innerHTML = `
     ${all ? '' : `${subs.length ? `<h2>Sous-dossiers</h2><ul class="list" id="subs">${subs.map(folderRow).join('')}</ul>` : ''}
       ${canSub ? '<button class="ghost small" id="newSub">+ Nouveau sous-dossier</button>' : ''}
       ${subs.length || canSub ? '<h2>Tâches</h2>' : ''}`}
-    ${todo.length ? '' : `<p class="empty${subs.length ? ' compact' : ''}">${done.length ? 'Tout est fait.' : 'Aucune tâche pour l’instant.'}</p>`}
-    <ul class="list" id="todo">${todo.map(taskRow).join('')}</ul>
+    ${tools}
+    ${todo.length ? '' : `<p class="empty${subs.length ? ' compact' : ''}">${fil.size && open.length ? 'Aucune tâche à ce niveau.' : done.length ? 'Tout est fait.' : 'Aucune tâche pour l’instant.'}</p>`}
+    <ul class="list${byPrio ? ' sorted' : ''}" id="todo">${todo.map(t => taskRow(t, !byPrio)).join('')}</ul>
     ${done.length ? `
       <div class="bar">
         <button class="ghost small" id="toggleDone">${ui.showDone ? 'Masquer' : 'Afficher'} les terminées (${done.length})</button>
         ${ui.showDone ? '<button class="ghost small danger" id="clearDone">Effacer</button>' : ''}
       </div>
-      ${ui.showDone ? `<ul class="list">${done.map(taskRow).join('')}</ul>` : ''}` : ''}`;
+      ${ui.showDone ? `<ul class="list">${shownDone.map(t => taskRow(t, false)).join('')}</ul>` : ''}` : ''}`;
 
-  sortable($('#todo'), reorderTasks);
+  if (!byPrio) sortable($('#todo'), reorderTasks);
+  const sm = $('#sortMode');
+  if (sm) sm.onclick = () => {
+    const v = byPrio ? 'manual' : 'prio';
+    if (all) db.allSort = v; else f.sort = v;
+    save(); render();
+    toast(v === 'prio' ? 'Tri par priorité (1 en haut)' : 'Ordre manuel : glisse les tâches avec ≡');
+  };
+  $('#view').querySelectorAll('.chip').forEach(b => b.onclick = () => {
+    const l = +b.dataset.l;
+    fil.has(l) ? fil.delete(l) : fil.add(l);
+    render();
+  });
+  const cf = $('#clearFil');
+  if (cf) cf.onclick = () => { fil.clear(); render(); };
   sortable($('#subs'), ids => reorderIn(db.folders, ids));
   const ns = $('#newSub');
   if (ns) ns.onclick = () => folderSheet(null, f.id);
@@ -339,16 +380,18 @@ function renderList() {
   if (cd) cd.onclick = () => clearDone();
 }
 
-function taskRow(t) {
+// Pastille de priorité : couleur + chiffre (jamais la couleur seule)
+const prioBadge = l => `<span class="pb" style="background:${PRIOS[l].c}" title="${PRIOS[l].label}" aria-label="Priorité ${l}, ${PRIOS[l].label}">${l}</span>`;
+function taskRow(t, drag = true) {
   const f = folderOf(t.folderId);
-  return `<li class="row task${t.done ? ' is-done' : ''}" data-id="${esc(t.id)}">
+  return `<li class="row task p${t.priority}${t.done ? ' is-done' : ''}" data-id="${esc(t.id)}" style="--p:${PRIOS[t.priority].c}">
     <button class="check" style="--c:${f.color}" aria-label="${t.done ? 'Marquer à faire' : 'Marquer comme faite'}"></button>
     <div class="txt">
-      <span class="t">${esc(t.title)}</span>
+      <span class="t">${prioBadge(t.priority)}${esc(t.title)}</span>
       ${t.note ? `<span class="n">${esc(t.note)}</span>` : ''}
       ${ui.folder === 'all' ? `<span class="tag" style="color:${f.color}">${esc(pathLabel(f))}</span>` : ''}
     </div>
-    ${t.done ? '' : `<span class="handle" aria-label="Déplacer">${ICON.grip}</span>`}
+    ${drag && !t.done ? `<span class="handle" aria-label="Déplacer">${ICON.grip}</span>` : ''}
   </li>`;
 }
 
@@ -376,12 +419,31 @@ $('#add').addEventListener('submit', e => {
   if (!title) return;
   const folderId = ui.folder === 'all' ? $('#addFolder').value : ui.folder;
   ui.lastFolder = folderId;
-  db.tasks.push({ id: uid(), folderId, title, note: '', done: false, created: Date.now() });
+  db.tasks.push({ id: uid(), folderId, title, note: '', done: false, created: Date.now(), priority: ui.addPrio });
   save();
   inp.value = '';
   render();
 });
 $('#addFolder').addEventListener('change', e => { ui.lastFolder = e.target.value; });
+// Bouton priorité de la saisie rapide : ouvre le choix des 5 niveaux
+function paintAddPrio() {
+  const b = $('#addPrio'), l = ui.addPrio;
+  b.textContent = l;
+  b.style.background = PRIOS[l].c;
+  b.setAttribute('aria-label', `Priorité de la nouvelle tâche : ${l}, ${PRIOS[l].label}`);
+}
+$('#addPrio').onclick = () => openSheet(`<h3>Priorité de la tâche</h3>${prioPicker(ui.addPrio)}
+  <div class="actions"><button data-close style="text-align:center;font-weight:600">Annuler</button></div>`, p => {
+  p.querySelectorAll('.popt').forEach(b => b.onclick = () => {
+    ui.addPrio = +b.dataset.l; paintAddPrio(); closeSheet(); $('#addInput').focus();
+  });
+});
+// Liste des 5 niveaux, avec la définition de chacun
+const prioPicker = cur => `<div class="popts" role="radiogroup" aria-label="Priorité">${LEVELS.map(l => `
+  <button type="button" class="popt${l === cur ? ' on' : ''}" data-l="${l}" role="radio" aria-checked="${l === cur}" style="--p:${PRIOS[l].c}">
+    <span class="pb big" style="background:${PRIOS[l].c}">${l}</span>
+    <span class="ptxt"><b>${PRIOS[l].label}</b><small>${PRIOS[l].sub}</small></span>
+  </button>`).join('')}</div>`;
 
 // Réordonne : les tâches visibles reprennent leurs places dans le tableau global, dans le nouvel ordre
 const reorderTasks = ids => reorderIn(db.tasks, ids);
@@ -512,10 +574,17 @@ function taskSheet(t) {
     <form id="tf">
       <input class="field" id="tt" maxlength="500" value="${esc(t.title)}" autocomplete="off">
       <textarea class="field" id="tn" maxlength="2000" placeholder="Note (facultatif)">${esc(t.note)}</textarea>
+      <span class="label">Priorité</span>
+      ${prioPicker(t.priority)}
       <span class="label">Dossier</span>
       <select class="field" id="tfo">${folderOptions(t.folderId)}</select>
       <div class="btns"><button type="button" class="ghost danger" id="del">Supprimer</button><button class="primary">Enregistrer</button></div>
     </form>`, p => {
+    let prio = t.priority;
+    p.querySelectorAll('.popt').forEach(b => b.onclick = () => {
+      prio = +b.dataset.l;
+      p.querySelectorAll('.popt').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+    });
     p.querySelector('#del').onclick = () => { closeSheet(); deleteTask(t); };
     p.querySelector('#tf').onsubmit = e => {
       e.preventDefault();
@@ -524,6 +593,7 @@ function taskSheet(t) {
       t.title = title;
       t.note = p.querySelector('#tn').value.trim();
       t.folderId = p.querySelector('#tfo').value;
+      t.priority = prio;
       save(); closeSheet(); render();
     };
   });
@@ -662,7 +732,8 @@ function toast(msg, undo) {
 }
 
 /* ---------- Démarrage ---------- */
-addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; render(); });
+addEventListener('hashchange', () => { cameFrom = ui.folder; ui.showDone = false; openRow = null; ui.filter.clear(); ui.addPrio = DEF_PRIO; paintAddPrio(); render(); });
+paintAddPrio();
 render();
 save();
 // Demande au navigateur de ne pas purger le stockage

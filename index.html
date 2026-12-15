@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Tâches">
 <title>Tâches</title>
-<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, supprime un ou plusieurs dossiers d’un coup, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
+<meta name="claude:search" content="Application de to-do list simple pour iPhone, avec des tâches rangées dans des dossiers colorés. On crée des dossiers, ajoute, coche, modifie, réordonne et supprime des tâches, supprime un ou plusieurs dossiers d’un coup, et donne une priorité de 1 (Urgent) à 5 (Un jour) à chaque tâche, trie et filtre par priorité, et on exporte une sauvegarde. Style iOS épuré avec mode sombre, proche de l’app Rappels.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -29,6 +29,7 @@
   <form id="add" hidden>
     <input id="addInput" placeholder="Ajouter une tâche…" autocomplete="off" enterkeyhint="done" maxlength="500">
     <select id="addFolder" aria-label="Dossier" hidden></select>
+    <button type="button" id="addPrio" class="pb add"></button>
     <button class="primary" aria-label="Ajouter">+</button>
   </form>
 </div>
