@@ -133,3 +133,29 @@ select.field{-webkit-appearance:none;appearance:none}
 #selDel:disabled{opacity:.4;cursor:default}
 body.selecting{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
 body.selecting #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+
+/* ---------- Priorités (1 Urgent → 5 Un jour) ---------- */
+.task::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:4px;border-radius:0 3px 3px 0;background:var(--p)}
+.task.is-done::before{opacity:.35}
+.pb{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:6px;color:#fff;
+  font-size:13px;font-weight:700;line-height:1;margin-right:8px;vertical-align:2px;font-variant-numeric:tabular-nums}
+.is-done .pb{opacity:.5}
+.pb.big{min-width:32px;height:32px;border-radius:9px;font-size:17px;margin:0;flex:none}
+#add .pb.add{width:44px;height:44px;border-radius:12px;font-size:19px;margin:0;flex:none;vertical-align:0}
+.popts{background:var(--card);border-radius:12px;overflow:hidden;margin-bottom:12px}
+.popt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 14px;border-bottom:.5px solid var(--line);position:relative}
+.popt:last-child{border-bottom:0}
+.ptxt{display:flex;flex-direction:column;flex:1}
+.ptxt b{font-weight:600}
+.ptxt small{font-size:14px;color:var(--mute);line-height:1.25}
+.popt.on{box-shadow:inset 4px 0 0 var(--p)}
+.popt.on::after{content:"✓";color:var(--acc);font-weight:700;font-size:18px}
+.ptools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px;flex-wrap:wrap}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:0 10px 0 4px;border-radius:17px;background:var(--card);
+  font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums;border:1.5px solid transparent}
+.chip b{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--p);color:#fff;font-size:13px}
+.chip.on{border-color:var(--p);color:var(--ink);font-weight:600}
+.ftxt{margin:-4px 0 10px}
+.ftxt .ghost{min-height:0;font-size:13px}
+#sortMode{white-space:nowrap}
